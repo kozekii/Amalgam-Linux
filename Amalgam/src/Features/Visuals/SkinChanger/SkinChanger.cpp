@@ -899,7 +899,7 @@ namespace
 	}
 }
 
-bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item)
+bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item, int iQualityOverride)
 {
 	if (!I::TFGCClientSystem || !I::SteamUser)
 		return false;
@@ -916,6 +916,8 @@ bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item)
 	ParsedRecord_t meta{};
 	if (!ParseRecordMeta(item, meta))
 		return false;
+	if (iQualityOverride > 0)
+		meta.iQuality = iQualityOverride;
 
 	for (const auto& existing : m_vBackpackItems)
 	{
@@ -1041,8 +1043,139 @@ int CSkinChanger::SyncBackpackFromInventory()
 void CSkinChanger::ClearBackpackItems()
 {
 	DestroySpawnedWearables();
+	RestoreOwnedItemQualities();
 	while (!m_vBackpackItems.empty())
 		RemoveBackpackItem(m_vBackpackItems.back().uItemID);
+}
+
+std::vector<CSkinChanger::OwnedItem_t> CSkinChanger::GetOwnedBackpackItems() const
+{
+	std::vector<OwnedItem_t> result;
+	if (!I::TFGCClientSystem)
+		return result;
+	auto* pSOCache = I::TFGCClientSystem->m_pSOCache();
+	if (!pSOCache)
+		return result;
+	auto* pTypeCache = pSOCache->FindTypeCache(1); // k_EEconTypeItem
+	if (!pTypeCache)
+		return result;
+
+	const int nCount = pTypeCache->GetCacheCount();
+	const auto pBase = *reinterpret_cast<uintptr_t*>(uintptr_t(pTypeCache) + 8);
+	for (int i = 0; i < nCount && pBase; ++i)
+	{
+		const auto pObj = *reinterpret_cast<uintptr_t*>(pBase + 8 * uintptr_t(i));
+		if (!pObj)
+			continue;
+		const uint64_t uID = *reinterpret_cast<const uint64_t*>(pObj + 0x48);
+		if (uID >= kFakeItemBase)
+			continue;
+		const int iDef = *reinterpret_cast<const uint16_t*>(pObj + 0x58);
+		const int iQual = *reinterpret_cast<const uint8_t*>(pObj + 0x5B);
+		std::string name;
+		if (const auto* w = SkinData::WeaponInfo(iDef))
+			name = w->name;
+		else
+		{
+			switch (iDef)
+			{
+			case 57: name = "The Razorback"; break;
+			case 131: name = "The Chargin' Targe"; break;
+			case 133: name = "The Gunboats"; break;
+			case 231: name = "Darwin's Danger Shield"; break;
+			case 405: name = "Ali Baba's Wee Booties"; break;
+			case 406: name = "The Splendid Screen"; break;
+			case 444: name = "The Mantreads"; break;
+			case 608: name = "The Bootlegger"; break;
+			case 642: name = "The Cozy Camper"; break;
+			case 1099: name = "The Tide Turner"; break;
+			case 1101: name = "The B.A.S.E. Jumper"; break;
+			default: break;
+			}
+			if (name.empty())
+			{
+				for (const auto& h : WearableData::kItems)
+				{
+					if (h.id == iDef)
+					{
+						name = h.name;
+						break;
+					}
+				}
+			}
+			if (name.empty())
+				name = "Item #" + std::to_string(iDef);
+		}
+		result.push_back({ uID, iDef, iQual, std::move(name) });
+	}
+	std::sort(result.begin(), result.end(), [](const OwnedItem_t& a, const OwnedItem_t& b) {
+		return a.sName < b.sName;
+	});
+	return result;
+}
+
+bool CSkinChanger::SetOwnedItemQuality(uint64_t uItemID, int iQuality)
+{
+	if (!I::TFGCClientSystem || uItemID >= kFakeItemBase || iQuality < 0 || iQuality > 15)
+		return false;
+	auto* pSOCache = I::TFGCClientSystem->m_pSOCache();
+	auto* pInv = GetLocalPlayerInventory();
+	if (!pSOCache || !pInv)
+		return false;
+	auto* pTypeCache = pSOCache->FindTypeCache(1);
+	if (!pTypeCache)
+		return false;
+
+	const int nCount = pTypeCache->GetCacheCount();
+	const auto pBase = *reinterpret_cast<uintptr_t*>(uintptr_t(pTypeCache) + 8);
+	for (int i = 0; i < nCount && pBase; ++i)
+	{
+		const auto pObj = *reinterpret_cast<uintptr_t*>(pBase + 8 * uintptr_t(i));
+		if (!pObj)
+			continue;
+		if (*reinterpret_cast<const uint64_t*>(pObj + 0x48) != uItemID)
+			continue;
+		auto* pQual = reinterpret_cast<uint8_t*>(pObj + 0x5B);
+		if (m_mOriginalQualities.find(uItemID) == m_mOriginalQualities.end())
+			m_mOriginalQualities[uItemID] = *pQual;
+		*pQual = uint8_t(iQuality);
+		const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pInv) + 0x8);
+		U::Memory.CallVirtual<2, void>(pInv, &ownerSteamID, reinterpret_cast<void*>(pObj), 4); // SOUpdated
+		return true;
+	}
+	return false;
+}
+
+void CSkinChanger::RestoreOwnedItemQualities()
+{
+	if (m_mOriginalQualities.empty())
+		return;
+	if (I::TFGCClientSystem)
+	{
+		auto* pSOCache = I::TFGCClientSystem->m_pSOCache();
+		auto* pInv = GetLocalPlayerInventory();
+		auto* pTypeCache = pSOCache ? pSOCache->FindTypeCache(1) : nullptr;
+		if (pTypeCache && pInv)
+		{
+			const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pInv) + 0x8);
+			const int nCount = pTypeCache->GetCacheCount();
+			const auto pBase = *reinterpret_cast<uintptr_t*>(uintptr_t(pTypeCache) + 8);
+			for (int i = 0; i < nCount && pBase; ++i)
+			{
+				const auto pObj = *reinterpret_cast<uintptr_t*>(pBase + 8 * uintptr_t(i));
+				if (!pObj)
+					continue;
+				const uint64_t uID = *reinterpret_cast<const uint64_t*>(pObj + 0x48);
+				auto it = m_mOriginalQualities.find(uID);
+				if (it != m_mOriginalQualities.end())
+				{
+					*reinterpret_cast<uint8_t*>(pObj + 0x5B) = it->second;
+					U::Memory.CallVirtual<2, void>(pInv, &ownerSteamID, reinterpret_cast<void*>(pObj), 4);
+				}
+			}
+		}
+	}
+	m_mOriginalQualities.clear();
 }
 
 void CSkinChanger::DestroySpawnedWearables()

@@ -94,11 +94,22 @@ public:
 		int iStyle = -1;
 	};
 
-	bool SpawnBackpackItem(const LocalInventory::Item& item);
+	struct OwnedItem_t
+	{
+		uint64_t uItemID = 0;
+		int iDefIndex = 0;
+		int iQuality = 6;
+		std::string sName = {};
+	};
+
+	bool SpawnBackpackItem(const LocalInventory::Item& item, int iQualityOverride = 0);
 	bool RemoveBackpackItem(uint64_t uItemID);
 	int SyncBackpackFromInventory();
 	void ClearBackpackItems();
 	void DestroySpawnedWearables();
+	std::vector<OwnedItem_t> GetOwnedBackpackItems() const;
+	bool SetOwnedItemQuality(uint64_t uItemID, int iQuality);
+	void RestoreOwnedItemQualities();
 	bool HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot);
 	void UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unClass, uint16_t unSlot);
 	const std::vector<BackpackEntry_t>& GetBackpackItems() const { return m_vBackpackItems; }
@@ -121,6 +132,7 @@ private:
 	uint64_t m_uNextFakeID = 0;
 	std::vector<BackpackEntry_t> m_vBackpackItems;
 	std::vector<SpawnedWearable_t> m_vSpawnedWearables;
+	std::unordered_map<uint64_t, uint8_t> m_mOriginalQualities;
 };
 
 ADD_FEATURE(CSkinChanger, SkinChanger);

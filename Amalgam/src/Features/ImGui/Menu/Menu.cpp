@@ -1318,7 +1318,14 @@ void CMenu::MenuSkins(int iTab)
 {
 	using namespace ImGui;
 
-	auto saveLook = [](bool hat, const std::string& key, const char* name)
+	static const std::vector<const char*> kQualityNames = { "Auto", "Unique", "Vintage", "Collector's", "Strange", "Haunted", "Unusual", "Community", "Self-Made", "Decorated", "Valve" };
+	static const std::vector<int> kQualityValues = { 0, 6, 3, 14, 11, 13, 5, 7, 9, 15, 8 };
+	auto toLower = [](std::string s) {
+		for (auto& ch : s)
+			if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+		return s;
+	};
+	auto saveLook = [](bool hat, const std::string& key, const char* name, int qualityOverride = 0)
 	{
 		static std::string names[2];
 		static std::string feedback[2];
@@ -1332,7 +1339,7 @@ void CMenu::MenuSkins(int iTab)
 				store.Map[DEFAULT_BIND] = store.Value;
 				auto items = LocalInventory::Read(store.Value);
 				if (!items.empty())
-					F::SkinChanger.SpawnBackpackItem(items.back());
+					F::SkinChanger.SpawnBackpackItem(items.back(), qualityOverride);
 				feedback[hat] = "Stored & added to TF2 backpack";
 				names[hat].clear();
 			}
@@ -1364,9 +1371,12 @@ void CMenu::MenuSkins(int iTab)
 
 				PushTransparent(!Vars::Skins::Enabled.Value || !Vars::Skins::SelectedWeapon.Value);
 				{
+					static std::string kitSearch;
+					FInputText("Search finishes...", kitSearch, H::Draw.Scale(200), ImGuiInputTextFlags_None);
+					const std::string kitNeedle = toLower(kitSearch);
 					std::vector<const char*> vKitNames = { "None (refresh item to reset)" };
 					std::vector<int> vKitValues = { SkinData::kOriginal };
-					if (SkinData::AussieName(Vars::Skins::SelectedWeapon.Value))
+					if (SkinData::AussieName(Vars::Skins::SelectedWeapon.Value) && (kitNeedle.empty() || std::string("australium").find(kitNeedle) != std::string::npos))
 					{
 						vKitNames.push_back("Australium");
 						vKitValues.push_back(SkinData::kAustralium);
@@ -1375,6 +1385,8 @@ void CMenu::MenuSkins(int iTab)
 					{
 						for (auto& tKit : SkinData::kKits)
 						{
+							if (!kitNeedle.empty() && toLower(tKit.sName).find(kitNeedle) == std::string::npos && Vars::Skins::PaintKit.Value != tKit.iId)
+								continue;
 							vKitNames.push_back(tKit.sName);
 							vKitValues.push_back(tKit.iId);
 						}
@@ -1400,9 +1412,11 @@ void CMenu::MenuSkins(int iTab)
 						FDropdown(Vars::Skins::Sheen, { "Team Shine", "Deadly Daffodil", "Manndarin", "Mean Green", "Agonizing Emerald", "Villainous Violet", "Hot Rod" }, { 1, 2, 3, 4, 5, 6, 7 });
 					if (Vars::Skins::StreakTier.Value == 3)
 						FDropdown(Vars::Skins::Killstreaker, { "Fire Horns", "Cerebral Discharge", "Tornado", "Flames", "Singularity", "Incinerator", "Hypno-Beam" }, { 2002, 2003, 2004, 2005, 2006, 2007, 2008 });
+					static int weaponQuality = 0;
+					FDropdown("Backpack quality", &weaponQuality, kQualityNames, kQualityValues);
 					const int weaponId = Vars::Skins::SelectedWeapon.Value;
 					if (const auto* info = SkinData::WeaponInfo(weaponId); weaponId > 0 && info)
-						saveLook(false, std::to_string(weaponId) + ":", info->name);
+						saveLook(false, std::to_string(weaponId) + ":", info->name, weaponQuality);
 				}
 				PopTransparent();
 			} EndSection();
@@ -1561,18 +1575,20 @@ void CMenu::MenuSkins(int iTab)
 				static int spawnPaint = 0;
 				static int spawnEffect = 0;
 				static int spawnStyle = -1;
+				static int spawnQuality = 0;
+				static bool paintableOnly = false;
 				static std::string hatSearch;
+				static std::string effectSearch;
 				static std::string hatNick;
 				static std::string spawnFeedback;
 
 				static constexpr const char* classNames[] = { "All Classes", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
 				std::vector<const char*> cNames(std::begin(classNames), std::end(classNames));
 				FDropdown("Class filter", &spawnClass, cNames);
+				FToggle("Paintable only", &paintableOnly);
 				FInputText("Search hats (e.g. antlers)...", hatSearch, H::Draw.Scale(220), ImGuiInputTextFlags_None);
 
-				std::string needle = hatSearch;
-				for (auto& ch : needle)
-					if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+				std::string needle = toLower(hatSearch);
 
 				std::vector<const char*> hatNames{ "None" };
 				std::vector<int> hatIds{ 0 };
@@ -1581,12 +1597,11 @@ void CMenu::MenuSkins(int iTab)
 				{
 					if (spawnClass > 0 && !(item.classes & (1 << spawnClass)))
 						continue;
+					if (paintableOnly && !item.paintable && item.id != spawnHatId)
+						continue;
 					if (!needle.empty())
 					{
-						std::string hay = item.name;
-						for (auto& ch : hay)
-							if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
-						if (hay.find(needle) == std::string::npos)
+						if (toLower(item.name).find(needle) == std::string::npos && item.id != spawnHatId)
 							continue;
 					}
 					hatNames.push_back(item.name);
@@ -1627,10 +1642,14 @@ void CMenu::MenuSkins(int iTab)
 					else
 						spawnPaint = 0;
 
+					FInputText("Search effects...", effectSearch, H::Draw.Scale(220), ImGuiInputTextFlags_None);
+					const std::string effNeedle = toLower(effectSearch);
 					std::vector<const char*> eNames{ "None" };
 					std::vector<int> eIds{ 0 };
 					for (const auto& e : WearableData::kEffects)
 					{
+						if (!effNeedle.empty() && toLower(e.name).find(effNeedle) == std::string::npos && e.id != spawnEffect)
+							continue;
 						eNames.push_back(e.name);
 						eIds.push_back(e.id);
 					}
@@ -1651,6 +1670,7 @@ void CMenu::MenuSkins(int iTab)
 					else
 						spawnStyle = -1;
 
+					FDropdown("Spawner quality", &spawnQuality, kQualityNames, kQualityValues);
 					FInputText("Hat nickname (optional)...", hatNick, H::Draw.Scale(220), ImGuiInputTextFlags_None);
 					if (FButton("Spawn & add to TF2 Backpack"))
 					{
@@ -1675,7 +1695,7 @@ void CMenu::MenuSkins(int iTab)
 						LocalInventory::Save(store.Value, true, key, record + ";", label);
 						store.Map[DEFAULT_BIND] = store.Value;
 						LocalInventory::Item spawned{ true, key, record, label };
-						if (F::SkinChanger.SpawnBackpackItem(spawned))
+						if (F::SkinChanger.SpawnBackpackItem(spawned, spawnQuality))
 						{
 							spawnFeedback = "Spawned " + label + " in your TF2 backpack!";
 							hatNick.clear();
@@ -1687,6 +1707,66 @@ void CMenu::MenuSkins(int iTab)
 				if (!spawnFeedback.empty())
 					FText(spawnFeedback.c_str(), { 5, 5 });
 				FText("Works for unowned hats! Equip from your TF2 Loadout to wear in-game.", { 5, 5 });
+			} EndSection();
+			if (Section("Owned Item Quality"))
+			{
+				static std::string ownedSearch;
+				static int ownedIdx = -1;
+				static int ownedQuality = 14; // Collector's
+				static std::string ownedFeedback;
+				static std::vector<CSkinChanger::OwnedItem_t> ownedCache;
+
+				if (FButton("Refresh backpack items") || ownedCache.empty())
+				{
+					ownedCache = F::SkinChanger.GetOwnedBackpackItems();
+					ownedIdx = -1;
+				}
+				FInputText("Search owned (e.g. gunboats)...", ownedSearch, H::Draw.Scale(220), ImGuiInputTextFlags_None);
+				const std::string oNeedle = toLower(ownedSearch);
+
+				std::vector<std::string> oLabels;
+				std::vector<int> oMap;
+				for (int i = 0; i < int(ownedCache.size()); ++i)
+				{
+					if (!oNeedle.empty() && toLower(ownedCache[i].sName).find(oNeedle) == std::string::npos)
+						continue;
+					oLabels.push_back(ownedCache[i].sName + " (#" + std::to_string(ownedCache[i].iDefIndex) + ")");
+					oMap.push_back(i);
+				}
+				std::vector<const char*> oEntries;
+				for (const auto& l : oLabels)
+					oEntries.push_back(l.c_str());
+
+				if (ownedIdx >= int(oMap.size()))
+					ownedIdx = -1;
+				if (!oEntries.empty())
+					FDropdown("Owned item", &ownedIdx, oEntries);
+				else
+					FText("No matching owned items.", { 5, 5 });
+
+				static const std::vector<const char*> kOwnedQNames = { "Unique", "Vintage", "Collector's", "Strange", "Haunted", "Unusual", "Community", "Self-Made", "Decorated", "Valve" };
+				static const std::vector<int> kOwnedQVals = { 6, 3, 14, 11, 13, 5, 7, 9, 15, 8 };
+				FDropdown("New quality", &ownedQuality, kOwnedQNames, kOwnedQVals);
+
+				if (ownedIdx >= 0 && ownedIdx < int(oMap.size()))
+				{
+					if (FButton("Apply quality", FButtonEnum::Left))
+					{
+						const auto& target = ownedCache[oMap[ownedIdx]];
+						if (F::SkinChanger.SetOwnedItemQuality(target.uItemID, ownedQuality))
+							ownedFeedback = "Updated " + target.sName + "!";
+						else
+							ownedFeedback = "Could not update item quality.";
+					}
+				}
+				if (FButton("Restore all", ownedIdx >= 0 ? (FButtonEnum::Right | FButtonEnum::SameLine) : FButtonEnum::Left))
+				{
+					F::SkinChanger.RestoreOwnedItemQualities();
+					ownedFeedback = "Restored original qualities.";
+				}
+				if (!ownedFeedback.empty())
+					FText(ownedFeedback.c_str(), { 5, 5 });
+				FText("Client-side only. Restored automatically on F11 unload.", { 5, 5 });
 			} EndSection();
 		}
 
