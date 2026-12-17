@@ -37,6 +37,12 @@ namespace SkinData
 		return nullptr;
 	}
 
+	inline bool Festivizable(int id)
+	{
+		const auto* item = WeaponInfo(FinishDefinition(id));
+		return item && item->festive;
+	}
+
 	inline bool Paintable(int id)
 	{
 		const auto* item = WeaponInfo(FinishDefinition(id));

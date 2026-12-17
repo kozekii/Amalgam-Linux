@@ -9,10 +9,12 @@ struct Skin_t
 	int iWear = 0;
 	int iSeed = 0;
 	int iEffect = 0;
+	bool festive = false;
+	int tier = 0, sheen = 1, killstreaker = 2002;
 
 	bool Empty() const
 	{
-		return iPaintKit == -1 && !iEffect;
+		return iPaintKit == -1 && !iEffect && !festive && !tier;
 	}
 
 	bool operator==(const Skin_t&) const = default;
@@ -58,11 +60,14 @@ private:
 	std::vector<RenderOverride> m_renderOverrides;
 
 public:
+	inline static thread_local void* tintOwner = nullptr;
+	inline static thread_local int tintRGB = -1;
 	struct DrawAppearance
 	{
 		int skin = -1, tint = -1;
 	};
 	DrawAppearance AppearanceFor(CBaseEntity* entity, int skinCount) const;
+	bool IsAustraliumKill(int attacker, int victim, int definition) const;
 	void BeginRender();
 	void EndRender();
 	void Run();

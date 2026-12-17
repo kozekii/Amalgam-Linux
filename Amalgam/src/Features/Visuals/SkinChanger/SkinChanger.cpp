@@ -9,6 +9,10 @@
 namespace
 {
 	// tf2 item schema attribute indices
+	constexpr int kAttrFestive = 2053;
+	constexpr int kAttrTier = 2025;
+	constexpr int kAttrSheen = 2014;
+	constexpr int kAttrKillstreaker = 2013;
 	constexpr int kAttrAustralium = 2027;
 	constexpr int kAttrStyle = 542;
 	constexpr int kAttrParticle = 134;
@@ -109,6 +113,9 @@ namespace
 		if (weapon <= 0 || weapon > 65535 || skin.iWear < 0 || skin.iWear >= SkinData::kWearCount
 			|| skin.iSeed < 0 || skin.iSeed > 1000)
 			return false;
+		if ((skin.festive && !SkinData::Festivizable(weapon)) || skin.tier < 0 || skin.tier > 3
+			|| skin.sheen < 1 || skin.sheen > 7 || skin.killstreaker < 2002 || skin.killstreaker > 2008)
+			return false;
 		bool knownEffect = false;
 		for (const auto& effect : SkinData::kWeaponEffects)
 			knownEffect |= effect.iId == skin.iEffect;
@@ -164,9 +171,9 @@ void CSkinChanger::ParseConfig(const std::string& sConfig)
 		uPosition = uEnd == std::string::npos ? sConfig.size() : uEnd + 1;
 
 		// Legacy records have four fields. A fifth stores the optional effect.
-		int aValues[5] = {};
+		int aValues[9] = { 0, 0, 0, 0, 0, 0, 0, 1, 2002 };
 		const int count = std::count(sEntry.begin(), sEntry.end(), ':') + 1;
-		if (count != 4 && count != 5)
+		if (count != 4 && count != 5 && count != 9)
 			continue;
 		std::string_view fields(sEntry);
 		bool valid = true;
@@ -183,8 +190,9 @@ void CSkinChanger::ParseConfig(const std::string& sConfig)
 			if (end != std::string_view::npos)
 				fields.remove_prefix(end + 1);
 		}
-		const Skin_t skin{ aValues[1], aValues[2], aValues[3], aValues[4] };
-		if (valid && !skin.Empty() && ValidSkin(aValues[0], skin))
+		const Skin_t skin{ aValues[1], aValues[2], aValues[3], aValues[4],
+			aValues[5] == 1, aValues[6], aValues[7], aValues[8] };
+		if (valid && (aValues[5] == 0 || aValues[5] == 1) && !skin.Empty() && ValidSkin(aValues[0], skin))
 			m_mSkins[aValues[0]] = skin;
 	}
 }
@@ -199,8 +207,11 @@ std::string CSkinChanger::SerializeConfig()
 
 		sConfig += std::to_string(iDefIndex) + ':' + std::to_string(tSkin.iPaintKit) + ':'
 			+ std::to_string(tSkin.iWear) + ':' + std::to_string(tSkin.iSeed);
-		if (tSkin.iEffect)
+		if (tSkin.iEffect || tSkin.festive || tSkin.tier)
 			sConfig += ':' + std::to_string(tSkin.iEffect);
+		if (tSkin.festive || tSkin.tier)
+			sConfig += ':' + std::to_string(tSkin.festive) + ':' + std::to_string(tSkin.tier)
+				+ ':' + std::to_string(tSkin.sheen) + ':' + std::to_string(tSkin.killstreaker);
 		sConfig += ';';
 	}
 
@@ -218,7 +229,8 @@ void CSkinChanger::SyncFromVars()
 	}
 
 	const int iSelected = Vars::Skins::SelectedWeapon.Value;
-	const Skin_t tEditor = { Vars::Skins::PaintKit.Value, Vars::Skins::Wear.Value, Vars::Skins::Seed.Value, Vars::Skins::WeaponEffect.Value };
+	const Skin_t tEditor = { Vars::Skins::PaintKit.Value, Vars::Skins::Wear.Value, Vars::Skins::Seed.Value, Vars::Skins::WeaponEffect.Value,
+		Vars::Skins::Festive.Value, Vars::Skins::StreakTier.Value, Vars::Skins::Sheen.Value, Vars::Skins::Killstreaker.Value };
 
 	if (configChanged || iSelected != m_iSelected)
 	{	// switching weapons loads that weapon's stored skin into the editor
@@ -232,6 +244,10 @@ void CSkinChanger::SyncFromVars()
 			Vars::Skins::Wear.Value = Vars::Skins::Wear.Map[DEFAULT_BIND] = tStored.iWear;
 			Vars::Skins::Seed.Value = Vars::Skins::Seed.Map[DEFAULT_BIND] = tStored.iSeed;
 			Vars::Skins::WeaponEffect.Value = Vars::Skins::WeaponEffect.Map[DEFAULT_BIND] = tStored.iEffect;
+			Vars::Skins::Festive.Value = Vars::Skins::Festive.Map[DEFAULT_BIND] = tStored.festive;
+			Vars::Skins::StreakTier.Value = Vars::Skins::StreakTier.Map[DEFAULT_BIND] = tStored.tier;
+			Vars::Skins::Sheen.Value = Vars::Skins::Sheen.Map[DEFAULT_BIND] = tStored.sheen;
+			Vars::Skins::Killstreaker.Value = Vars::Skins::Killstreaker.Map[DEFAULT_BIND] = tStored.killstreaker;
 			m_tEditor = tStored;
 		}
 
@@ -373,25 +389,16 @@ void CSkinChanger::RunWearables()
 		const auto prior = old != m_mWorn.end() && old->second.first == key ? old->second.second : Wearables::Choice{};
 		if (choice == Wearables::Choice{} && prior == Wearables::Choice{})
 			continue;
+		// Paint is a render-only substitution. Never mutate or clear original paint.
+		if (choice.effect == prior.effect && choice.style == prior.style)
+		{
+			if (it != m_mWearables.end())
+				next.emplace(serial, desired);
+			continue;
+		}
 		if (!Resolve())
 			continue;
 		std::vector<Update> updates;
-		if (choice.paint)
-		{
-			for (const auto& paint : WearableData::kPaints)
-			{
-				if (paint.id != choice.paint)
-					continue;
-				updates.push_back({ 142, float(paint.red) });
-				updates.push_back({ 261, float(paint.blue) });
-				break;
-			}
-		}
-		else if (prior.paint)
-		{
-			updates.push_back({ 142, 0.f });
-			updates.push_back({ 261, 0.f });
-		}
 		if (choice.effect || prior.effect)
 			updates.push_back({ kAttrParticle, float(choice.effect) });
 		if (choice.style >= 0 || prior.style >= 0)
@@ -414,7 +421,15 @@ bool CSkinChanger::Apply(CBaseEntity* pWeapon, const Skin_t& tSkin, const Skin_t
 		return false;
 
 	std::vector<Update> updates;
-	updates.reserve(6);
+	updates.reserve(12);
+	if (tSkin.festive || previous.festive)
+		updates.push_back({ kAttrFestive, tSkin.festive ? 1.f : 0.f });
+	if (tSkin.tier || previous.tier)
+		updates.push_back({ kAttrTier, float(tSkin.tier) });
+	if (tSkin.tier >= 2 || previous.tier >= 2)
+		updates.push_back({ kAttrSheen, tSkin.tier >= 2 ? float(tSkin.sheen) : 0.f });
+	if (tSkin.tier == 3 || previous.tier == 3)
+		updates.push_back({ kAttrKillstreaker, tSkin.tier == 3 ? float(tSkin.killstreaker) : 0.f });
 	if (tSkin.iPaintKit == SkinData::kAustralium)
 	{
 		updates.push_back({ kAttrAustralium, std::bit_cast<float>(1) });
@@ -440,10 +455,10 @@ bool CSkinChanger::Apply(CBaseEntity* pWeapon, const Skin_t& tSkin, const Skin_t
 	const auto* def = GetDefIndex(pWeapon);
 	if (!def)
 		return false;
-	const int finish = tSkin.iPaintKit == SkinData::kOriginal ? 0 : SkinData::FinishDefinition(*def);
+	const int finish = tSkin.iPaintKit == SkinData::kOriginal && !tSkin.festive ? 0 : SkinData::FinishDefinition(*def);
 	const bool changed = previous.iEffect != tSkin.iEffect;
 	return CommitUpdates(pWeapon, updates, false, previous.iEffect && changed,
-		changed || previous.iPaintKit != tSkin.iPaintKit, finish);
+		changed || previous.iPaintKit != tSkin.iPaintKit || previous.festive != tSkin.festive || previous.tier != tSkin.tier, finish);
 }
 
 void CSkinChanger::Run()
@@ -554,7 +569,7 @@ void CSkinChanger::BeginRender()
 	{
 		const auto& handle = local->m_hMyWeapons()[i];
 		auto it = m_mApplied.find(handle.ToInt());
-		if (it == m_mApplied.end() || it->second.tSkin.iPaintKit == SkinData::kOriginal)
+		if (it == m_mApplied.end() || (it->second.tSkin.iPaintKit == SkinData::kOriginal && !it->second.tSkin.festive))
 			continue;
 		const int id = it->second.iDefIndex, replacement = SkinData::FinishDefinition(id);
 		if (id == replacement)
@@ -638,4 +653,17 @@ CSkinChanger::DrawAppearance CSkinChanger::AppearanceFor(CBaseEntity* entity, in
 	if (result.skin >= skinCount)
 		result.skin = -1;
 	return result;
+}
+
+bool CSkinChanger::IsAustraliumKill(int attacker, int victim, int definition) const
+{
+	if (!Vars::Skins::Enabled.Value || attacker <= 0 || victim <= 0 || attacker == victim || definition <= 0
+		|| attacker != I::EngineClient->GetLocalPlayer() || I::EngineClient->IsPlayingDemo())
+		return false;
+	// Match the projectile's killing item, not whatever is held when it lands.
+	for (const auto& [handle, applied] : m_mApplied)
+		if (applied.tSkin.iPaintKit == SkinData::kAustralium
+			&& SkinData::FinishDefinition(applied.iDefIndex) == SkinData::FinishDefinition(definition))
+			return true;
+	return false;
 }

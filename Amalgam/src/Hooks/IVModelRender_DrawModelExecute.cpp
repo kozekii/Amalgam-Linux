@@ -48,14 +48,13 @@ MAKE_HOOK(IVModelRender_DrawModelExecute, U::Memory.GetVirtual(I::ModelRender, 1
 			if (appearance.tint < 0)
 				return CALL_ORIGINAL(rcx, pState, draw, pBoneToWorld);
 
-			// Preview tint even when the item view has cached the old paint.
-			float saved[3];
-			I::RenderView->GetColorModulation(saved);
-			const int rgb = appearance.tint;
-			I::RenderView->SetColorModulation(saved[0] * ((rgb >> 16) & 255) / 255.f,
-				saved[1] * ((rgb >> 8) & 255) / 255.f, saved[2] * (rgb & 255) / 255.f);
+			auto* savedOwner = CSkinChanger::tintOwner;
+			const int savedRGB = CSkinChanger::tintRGB;
+			CSkinChanger::tintOwner = pInfo.pRenderable;
+			CSkinChanger::tintRGB = appearance.tint;
 			CALL_ORIGINAL(rcx, pState, draw, pBoneToWorld);
-			I::RenderView->SetColorModulation(saved);
+			CSkinChanger::tintOwner = savedOwner;
+			CSkinChanger::tintRGB = savedRGB;
 			return;
 		}
 	}

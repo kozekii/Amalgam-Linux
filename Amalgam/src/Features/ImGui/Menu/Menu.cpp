@@ -11,6 +11,7 @@
 #include "../../Visuals/Visuals.h"
 #include "../../Visuals/SkinChanger/SkinChanger.h"
 #include "../../Visuals/SkinChanger/SkinData.h"
+#include "../../Visuals/SkinChanger/LocalInventory.h"
 #include "../../Misc/Misc.h"
 #include "../../Output/Output.h"
 #include "../../World/World.h"
@@ -1212,6 +1213,27 @@ void CMenu::MenuVisuals(int iTab)
 					}
 					PopTransparent();
 				} EndSection();
+				auto saveLook = [](bool hat, const std::string& key, const char* name)
+				{
+					static std::string names[2];
+					static std::string feedback[2];
+					FInputText(hat ? "Hat nickname..." : "Weapon nickname...", names[hat], H::Draw.Scale(200), ImGuiInputTextFlags_None);
+					if (FButton(hat ? "Store hat" : "Store weapon"))
+					{
+						auto& store = Vars::Skins::LocalInventory;
+						const auto& config = hat ? Vars::Skins::WearableConfig.Value : Vars::Skins::Config.Value;
+						if (LocalInventory::Save(store.Value, hat, key, config, names[hat].empty() ? name : names[hat]))
+						{
+							store.Map[DEFAULT_BIND] = store.Value;
+							feedback[hat] = "Stored in local inventory";
+							names[hat].clear();
+						}
+						else
+							feedback[hat] = "Choose a new look or a shorter name";
+					}
+					if (!feedback[hat].empty())
+						FText(feedback[hat].c_str(), { 5, 5 });
+				};
 				if (Section("Skins"))
 				{
 					FToggle(Vars::Skins::Enabled, FToggleEnum::Left);
@@ -1257,6 +1279,16 @@ void CMenu::MenuVisuals(int iTab)
 							effectIds.push_back(effect.iId);
 						}
 						FDropdown(Vars::Skins::WeaponEffect, effects, effectIds);
+						if (SkinData::Festivizable(Vars::Skins::SelectedWeapon.Value))
+							FToggle(Vars::Skins::Festive);
+						FDropdown(Vars::Skins::StreakTier, { "None", "Killstreak", "Specialized", "Professional" });
+						if (Vars::Skins::StreakTier.Value >= 2)
+							FDropdown(Vars::Skins::Sheen, { "Team Shine", "Deadly Daffodil", "Manndarin", "Mean Green", "Agonizing Emerald", "Villainous Violet", "Hot Rod" }, { 1, 2, 3, 4, 5, 6, 7 });
+						if (Vars::Skins::StreakTier.Value == 3)
+							FDropdown(Vars::Skins::Killstreaker, { "Fire Horns", "Cerebral Discharge", "Tornado", "Flames", "Singularity", "Incinerator", "Hypno-Beam" }, { 2002, 2003, 2004, 2005, 2006, 2007, 2008 });
+						const int weaponId = Vars::Skins::SelectedWeapon.Value;
+						if (const auto* info = SkinData::WeaponInfo(weaponId); weaponId > 0 && info)
+							saveLook(false, std::to_string(weaponId) + ":", info->name);
 					}
 					PopTransparent();
 				} EndSection();
@@ -1336,11 +1368,51 @@ void CMenu::MenuVisuals(int iTab)
 									presets.erase(key);
 								config.Value = config.Map[DEFAULT_BIND] = Wearables::Serialize(presets);
 							}
+							saveLook(true, std::to_string(classId) + ":" + std::to_string(itemId) + ":", item->name);
 							FText("Equip to apply. Re-equip to reset.", { 5, 5 });
 						}
 					}
 					else if (Vars::Skins::WearablesEnabled.Value)
 						FText("Spawn to edit class cosmetics.", { 5, 5 });
+				} EndSection();
+				if (Section("Local inventory"))
+				{
+					auto& store = Vars::Skins::LocalInventory;
+					static int selected = -1;
+					static std::string previous;
+					static std::vector<LocalInventory::Item> items;
+					if (previous != store.Value)
+					{
+						previous = store.Value;
+						items = LocalInventory::Read(previous);
+						selected = -1;
+					}
+					std::vector<std::string> labels;
+					for (const auto& item : items)
+						labels.push_back(std::to_string(labels.size()+1) + ". " + (item.wearable ? "Hat: " : "Weapon: ") + item.label);
+					std::vector<const char*> entries;
+					for (const auto& label : labels)
+						entries.push_back(label.c_str());
+					if (entries.empty())
+						FText("Save a look from the editors above.", { 5, 5 });
+					else
+						FDropdown("Saved items", &selected, entries);
+					if (selected >= 0 && selected < int(items.size()))
+					{
+						const auto& item = items[selected];
+						if (FButton("Equip look", FButtonEnum::Left))
+						{
+							auto& target = item.wearable ? Vars::Skins::WearableConfig : Vars::Skins::Config;
+							target.Map[DEFAULT_BIND] = target.Value = LocalInventory::Equip(target.Value, item);
+						}
+						if (FButton("Forget look", FButtonEnum::Right | FButtonEnum::SameLine))
+						{
+							items.erase(items.begin() + selected);
+							store.Map[DEFAULT_BIND] = store.Value = LocalInventory::Serialize(items);
+							selected = -1;
+						}
+					}
+					FText("Local presets only. Requires matching equipment.", { 5, 5 });
 				} EndSection();
 				if (Section("World"))
 				{

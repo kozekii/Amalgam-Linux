@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 src=Amalgam/src/Features/Visuals/SkinChanger
-cp "$src"/Wear*.h "$src"/Skin{Changer.cpp,Data.h} "$tmp/"
+cp "$src"/LocalInventory.h "$src"/Wear*.h "$src"/Skin{Changer.cpp,Data.h} "$tmp/"
 sed '/#include .*SDK.h/d' "$src/SkinChanger.h" > "$tmp/SkinChanger.h"
 cat > "$tmp/test.cpp" <<'CPP'
 #include <cassert>
@@ -52,12 +52,13 @@ struct Player : CBaseEntity {
 } player;
 namespace EntityEnum { constexpr int LocalCosmetics=0; }
 namespace H {struct MockParticles {void DispatchEffect(std::string name,CEffectData data){assert(name=="ParticleEffectStop" && data.m_nEntIndex==10);++stopped;}} Particles; struct EntitiesMock {std::vector<CBaseEntity*> GetGroup(int){return {&a};} Player* GetLocal(){return &player;}} Entities;}
-namespace I {struct Engine {bool loading=false; bool IsInGame(){return true;}
+namespace I {struct Engine {int GetLocalPlayer(){return 1;} bool IsPlayingDemo(){return false;} bool loading=false; bool IsInGame(){return true;}
  bool IsDrawingLoadingImage(){return loading;}} engine, *EngineClient=&engine;}
 constexpr int DEFAULT_BIND=-1;
 namespace Vars::Skins {
  template<class T> struct Var {T Value{}; std::unordered_map<int,T> Map{};};
- Var<bool> Enabled, WearablesEnabled;
+ Var<bool> Enabled, WearablesEnabled, Festive;
+ Var<int> StreakTier, Sheen{1}, Killstreaker{2002};
  Var<int> SelectedWeapon, PaintKit{-1}, Wear, Seed, WeaponEffect;
  Var<std::string> Config, WearableConfig;
 }
@@ -76,9 +77,19 @@ namespace U {
  return calls[scans++];}} Memory;
 }
 #include "SkinChanger.cpp"
+#include "LocalInventory.h"
 int main(){
  using namespace Vars::Skins;
  CSkinChanger feature;
+ std::string bag;
+ assert(LocalInventory::Save(bag,false,"18:","18:102:0:0:703:1:3:7:2002;","Iron Wood"));
+ assert(LocalInventory::Save(bag,false,"18:","18:-2:0:0;","Gold"));
+ assert(LocalInventory::Save(bag,true,"1:52:","1:52:5046:13:1;","Flames"));
+ auto looks=LocalInventory::Read(bag);
+ assert(looks.size()==3 && LocalInventory::Serialize(looks)==bag);
+ assert(LocalInventory::Equip("18:102:0:0;447:104:0:0;",looks[1])=="447:104:0:0;18:-2:0:0;");
+ assert(LocalInventory::Equip("1:52:5051:9:2;3:378:0:13:-1;",looks[2])=="3:378:0:13:-1;1:52:5046:13:1;");
+ assert(!LocalInventory::Save(bag,false,"18:","18:-2:0:0;","Gold"));
  b.def=43;
  feature.Run(); assert(feature.GetHeldWeapons().empty());
  Enabled.Value=true;
@@ -118,6 +129,8 @@ int main(){
  assert(Config.Map.at(DEFAULT_BIND)=="205:-2:0:0;");
  ++player.slots[0].serial;a.def=18;b.def=447;
  SelectedWeapon.Value=18;Config.Value="18:-2:0:0:702;";feature.Run();
+ assert(feature.IsAustraliumKill(1,2,18) && feature.IsAustraliumKill(1,2,205));
+ assert(!feature.IsAustraliumKill(2,1,18) && !feature.IsAustraliumKill(1,1,18) && !feature.IsAustraliumKill(1,2,447));
  auto names=feature.GetHeldWeapons();
  assert(names.at(0).sName=="Rocket Launcher" && names.at(1).sName=="Disciplinary Action");
  player.slots[0].serial=4;feature.Run();
@@ -132,6 +145,16 @@ int main(){
  WeaponEffect.Value=0;feature.Run();assert(stopped==4 && updates.at(134)==0.f);
  PaintKit.Value=102;feature.Run();assert(updates.at(542)==0.f && updates.contains(834));
  feature.BeginRender();assert(a.def==205);a.def=447;feature.EndRender();assert(a.def==447);
+ a.def=18;updates.clear();
+ Festive.Value=true;StreakTier.Value=3;Sheen.Value=7;Killstreaker.Value=2008;
+ missing=2013;feature.Run();assert(updates.empty());
+ missing=0;feature.Run();assert(updates.at(2053)==1 && updates.at(2025)==3 && updates.at(2014)==7 && updates.at(2013)==2008);
+ assert(Config.Value=="18:102:0:0:0:1:3:7:2008;");
+ updates.clear();StreakTier.Value=2;feature.Run();assert(updates.at(2013)==0 && updates.at(2014)==7);
+ updates.clear();StreakTier.Value=1;feature.Run();assert(updates.at(2025)==1 && updates.at(2014)==0);
+ updates.clear();StreakTier.Value=0;Festive.Value=false;feature.Run();assert(updates.at(2025)==0 && updates.at(2053)==0);
+ Config.Value="18:-1:0:0:0:1:3:6:2007;";feature.Run();assert(Festive.Value && StreakTier.Value==3 && Sheen.Value==6 && Killstreaker.Value==2007);
+ feature.BeginRender();assert(a.def==205);feature.EndRender();assert(a.def==18);
  updates.clear();a.def=52;a.owner.ptr=&player;
  feature.RunWearables();assert(feature.m_vEquipped.empty());
  WearablesEnabled.Value=true;feature.RunWearables();
@@ -143,15 +166,28 @@ int main(){
  a.owner.ptr=&b;feature.RunWearables();assert(updates.empty());
  a.owner.ptr=&player;I::engine.loading=true;feature.RunWearables();assert(updates.empty());
  I::engine.loading=false;missing=542;feature.RunWearables();assert(updates.empty());
- missing=0;feature.RunWearables();assert(updates.size()==4);
- assert(updates.at(142)==12073019 && updates.at(261)==5801378 && updates.at(134)==13 && updates.at(542)==1);
+ missing=0;feature.RunWearables();assert(updates.size()==2);
+ assert(!updates.contains(142) && !updates.contains(261) && updates.at(134)==13 && updates.at(542)==1);
  assert(feature.AppearanceFor(&a,2).tint==12073019);
  player.team=3;assert(feature.AppearanceFor(&a,2).tint==5801378);player.team=2;
  updates.clear();feature.RunWearables();assert(updates.empty());
  WearableConfig.Value="1:52:5051:9:2;";feature.RunWearables();
- assert(updates.at(142)==16738740 && updates.at(134)==9 && updates.at(542)==2 && stopped==5);
+ assert(feature.AppearanceFor(&a,2).tint==16738740 && updates.at(134)==9 && updates.at(542)==2 && stopped==5);
  assert(pre==post);updates.clear();
+ WearableConfig.Value="1:52:5040:9:2;";feature.RunWearables();
+ assert(feature.AppearanceFor(&a,2).tint==1315860 && updates.empty());
+ WearableConfig.Value="1:52:0:9:2;";feature.RunWearables();
+ assert(feature.AppearanceFor(&a,2).tint==-1 && updates.empty());
  player.cls=2;feature.RunWearables();assert(updates.empty() && feature.m_vEquipped.empty());
+ // Soldier: Mann Co. Cap, Pink as Hell -> Lime -> original, keep Burning Flames.
+ player.cls=3;a.def=261;WearableConfig.Value="3:261:5051:13:-1;";feature.RunWearables();
+ assert(feature.AppearanceFor(&a,2).tint==0xff69b4 && updates.at(134)==13);
+ updates.clear();int before=stopped;
+ WearableConfig.Value="3:261:5054:13:-1;";feature.RunWearables();
+ assert(feature.AppearanceFor(&a,2).tint==0x32cd32 && updates.empty() && stopped==before);
+ player.team=3;assert(feature.AppearanceFor(&a,2).tint==0x32cd32);
+ WearableConfig.Value="3:261:0:13:-1;";feature.RunWearables();
+ assert(feature.AppearanceFor(&a,2).tint==-1 && updates.empty() && stopped==before);
 }
 CPP
 if command -v x86_64-w64-mingw32-g++ >/dev/null; then

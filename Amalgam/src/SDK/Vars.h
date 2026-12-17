@@ -708,6 +708,11 @@ NAMESPACE_BEGIN(Vars)
 		CVar(Enabled, "Skins", false, VISUAL);
 		CVar(SelectedWeapon, "Weapon", 0, VISUAL | NOSAVE);
 		CVar(PaintKit, "Finish", -1, VISUAL);
+		CVar(Festive, "Festivizer", false, VISUAL | NOSAVE);
+		CVar(StreakTier, "Killstreak type", 0, VISUAL | NOSAVE);
+		CVar(Sheen, "Sheen", 1, VISUAL | NOSAVE);
+		CVar(Killstreaker, "Killstreaker", 2002, VISUAL | NOSAVE);
+		CVar(LocalInventory, "Local inventory", std::string(), NOBIND);
 		CVar(WeaponEffect, "Unusual effect", 0, VISUAL | NOSAVE);
 		CVar(Wear, "Wear", 0, VISUAL | SLIDER_MIN, 0, 4);
 		CVar(Seed, "Seed", 0, VISUAL | SLIDER_MIN, 0, 1000);
