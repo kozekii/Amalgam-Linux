@@ -9,7 +9,7 @@ Enum(Entity,
 	/*PickupHealth, PickupAmmo, PickupMoney, PickupPowerup, PickupSpellbook, PickupGargoyle,*/
 	WorldProjectile,  WorldNPC, WorldBomb, /*WorldObjective,*/
 	LocalStickies, LocalFlares, SniperDots,
-	Invalid, GroupsMax
+	LocalCosmetics, Invalid, GroupsMax
 )
 
 struct DormantData

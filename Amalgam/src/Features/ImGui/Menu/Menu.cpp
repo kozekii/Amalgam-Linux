@@ -1228,18 +1228,116 @@ void CMenu::MenuVisuals(int iTab)
 
 					PushTransparent(!Vars::Skins::Enabled.Value || !Vars::Skins::SelectedWeapon.Value);
 					{
-						std::vector<const char*> vKitNames = {};
-						std::vector<int> vKitValues = {};
+						std::vector<const char*> vKitNames = { "None (refresh item to reset)" };
+						std::vector<int> vKitValues = { SkinData::kOriginal };
+						if (SkinData::AussieName(Vars::Skins::SelectedWeapon.Value))
+						{
+							vKitNames.push_back("Australium");
+							vKitValues.push_back(SkinData::kAustralium);
+						}
 						for (auto& tKit : SkinData::kKits)
 						{
 							vKitNames.push_back(tKit.sName);
 							vKitValues.push_back(tKit.iId);
 						}
 						FDropdown(Vars::Skins::PaintKit, vKitNames, vKitValues);
-						FSlider(Vars::Skins::Wear);
-						FSlider(Vars::Skins::Seed);
+						if (Vars::Skins::PaintKit.Value >= 0)
+						{
+							FSlider(Vars::Skins::Wear);
+							FSlider(Vars::Skins::Seed);
+						}
+						std::vector<const char*> effects;
+						std::vector<int> effectIds;
+						for (const auto& effect : SkinData::kWeaponEffects)
+						{
+							effects.push_back(effect.sName);
+							effectIds.push_back(effect.iId);
+						}
+						FDropdown(Vars::Skins::WeaponEffect, effects, effectIds);
 					}
 					PopTransparent();
+				} EndSection();
+				if (Section("Hats and cosmetics"))
+				{
+					FToggle(Vars::Skins::WearablesEnabled);
+					auto& changer = F::SkinChanger;
+					static int classId = 0, itemId = 0;
+					static bool catalogue = false;
+					if (classId != changer.m_iWearableClass)
+					{
+						classId = changer.m_iWearableClass;
+						itemId = 0;
+					}
+					if (classId > 0 && classId <= 9)
+					{
+						static constexpr const char* classes[] = { "", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
+						FText(classes[classId], { 5, 5 });
+						FToggle("Include unequipped presets", &catalogue);
+						std::vector<const char*> names{ "None" };
+						std::vector<int> ids{ 0 };
+						for (auto& item : WearableData::kItems)
+						{
+							if (!(item.classes & (1 << classId)))
+								continue;
+							const auto& equipped = changer.m_vEquipped;
+							if (!catalogue && std::find(equipped.begin(), equipped.end(), item.id) == equipped.end())
+								continue;
+							names.push_back(item.name);
+							ids.push_back(item.id);
+						}
+						if (std::find(ids.begin(), ids.end(), itemId) == ids.end())
+							itemId = 0;
+						FDropdown("Cosmetic", &itemId, names, ids);
+						const Wearables::Key key{ classId, itemId };
+						if (const auto* item = Wearables::Find(key))
+						{
+							auto& config = Vars::Skins::WearableConfig;
+							auto presets = Wearables::Parse(config.Value);
+							auto choice = presets[key];
+							bool changed = false;
+							if (item->paintable)
+							{
+								names = { "Original" };
+								ids = { 0 };
+								for (auto& paint : WearableData::kPaints)
+								{
+									names.push_back(paint.name);
+									ids.push_back(paint.id);
+								}
+								changed |= FDropdown("Hat paint", &choice.paint, names, ids);
+							}
+							names = { "None" };
+							ids = { 0 };
+							for (auto& effect : WearableData::kEffects)
+							{
+								names.push_back(effect.name);
+								ids.push_back(effect.id);
+							}
+							changed |= FDropdown("Hat effect", &choice.effect, names, ids);
+							names = { "Original" };
+							ids = { -1 };
+							for (auto& style : WearableData::kStyles)
+							{
+								if (style.item != itemId)
+									continue;
+								names.push_back(style.name);
+								ids.push_back(style.id);
+							}
+							if (ids.size() > 1)
+								changed |= FDropdown("Hat style", &choice.style, names, ids);
+							if (changed)
+							{
+								if (Wearables::Valid(key, choice))
+									presets[key] = choice;
+								else
+									presets.erase(key);
+								config.Value = config.Map[DEFAULT_BIND] = Wearables::Serialize(presets);
+							}
+							FText("Equip to apply. Re-equip to reset.", { 5, 5 });
+						}
+					}
+					else if (Vars::Skins::WearablesEnabled.Value)
+						FText("Spawn to edit class cosmetics.", { 5, 5 });
 				} EndSection();
 				if (Section("World"))
 				{

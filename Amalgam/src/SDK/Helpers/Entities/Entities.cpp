@@ -34,6 +34,11 @@ void CEntities::Store()
 		auto nClassID = pEntity->GetClassID();
 		switch (nClassID)
 		{
+		case ETFClassID::CTFWearable:
+		case ETFClassID::CTFWearableItem:
+			if (Vars::Skins::WearablesEnabled.Value && pEntity->m_hOwnerEntity().Get() == m_pLocal)
+				m_aGroups[EntityEnum::LocalCosmetics].push_back(pEntity);
+			break;
 		case ETFClassID::CTFPlayerResource:
 			m_pPlayerResource = pEntity->As<CTFPlayerResource>();
 			break;

@@ -61,6 +61,7 @@ MAKE_HOOK(CHLClient_FrameStageNotify, U::Memory.GetVirtual(I::Client, 35), void,
 		F::Visuals.DrawHitboxes(1);
 
 		F::SkinChanger.Run();
+		F::SkinChanger.RunWearables();
 		break;
 	}
 	case FRAME_RENDER_START:

@@ -2,10 +2,47 @@
 
 namespace SkinData
 {
+	inline constexpr int kOriginal = -1;
+	inline constexpr int kAustralium = -2;
+
+	// Only definitions with the alternate weapon style; stock and upgradeable
+	// definitions are distinct. Do not redirect the player's actual item.
+	inline constexpr const char* AussieName(int id)
+	{
+		switch (id)
+		{
+		case 16: case 203: return "SMG";
+		case 36: return "Blutsauger";
+		case 38: return "Axtinguisher";
+		case 45: return "Force-A-Nature";
+		case 61: return "Ambassador";
+		case 132: return "Eyelander";
+		case 141: return "Frontier Justice";
+		case 194: return "Knife";
+		case 197: return "Wrench";
+		case 200: return "Scattergun";
+		case 201: return "Sniper Rifle";
+		case 202: return "Minigun";
+		case 205: return "Rocket Launcher";
+		case 206: return "Grenade Launcher";
+		case 207: return "Stickybomb Launcher";
+		case 208: return "Flame Thrower";
+		case 211: return "Medi Gun";
+		case 228: return "Black Box";
+		case 424: return "Tomislav";
+		default: return nullptr;
+		}
+	}
+
 	struct Kit_t
 	{
 		int iId;
 		const char* sName;
+	};
+
+	inline constexpr Kit_t kWeaponEffects[] = {
+		{ 0, "None" }, { 701, "Hot" }, { 702, "Isotope" },
+		{ 703, "Cool" }, { 704, "Energy Orb" }
 	};
 
 	// universal warpaints (Mk.II and later collections) - these apply to any paintable weapon,

@@ -707,10 +707,13 @@ NAMESPACE_BEGIN(Vars)
 	NAMESPACE_BEGIN(Skins)
 		CVar(Enabled, "Skins", false, VISUAL);
 		CVar(SelectedWeapon, "Weapon", 0, VISUAL | NOSAVE);
-		CVar(PaintKit, "Paint kit", -1, VISUAL);
+		CVar(PaintKit, "Finish", -1, VISUAL);
+		CVar(WeaponEffect, "Unusual effect", 0, VISUAL | NOSAVE);
 		CVar(Wear, "Wear", 0, VISUAL | SLIDER_MIN, 0, 4);
 		CVar(Seed, "Seed", 0, VISUAL | SLIDER_MIN, 0, 1000);
 		CVar(Config, "Skins config", std::string(), NOBIND);
+		CVar(WearablesEnabled, "Equipped cosmetics", false, VISUAL);
+		CVar(WearableConfig, "Cosmetic presets", std::string(), NOBIND);
 	NAMESPACE_END(Skins)
 
 	NAMESPACE_BEGIN(Misc)
