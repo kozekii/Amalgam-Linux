@@ -1554,6 +1554,140 @@ void CMenu::MenuSkins(int iTab)
 					FText(backpackFeedback.c_str(), { 5, 5 });
 				FText("Injected items appear in your TF2 Backpack & Loadout UI and can be equipped locally.", { 5, 5 });
 			} EndSection();
+			if (Section("Hat & Cosmetic Spawner"))
+			{
+				static int spawnClass = 0; // 0 = All classes, 1..9 = specific
+				static int spawnHatId = 0;
+				static int spawnPaint = 0;
+				static int spawnEffect = 0;
+				static int spawnStyle = -1;
+				static std::string hatSearch;
+				static std::string hatNick;
+				static std::string spawnFeedback;
+
+				static constexpr const char* classNames[] = { "All Classes", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
+				std::vector<const char*> cNames(std::begin(classNames), std::end(classNames));
+				FDropdown("Class filter", &spawnClass, cNames);
+				FInputText("Search hats (e.g. antlers)...", hatSearch, H::Draw.Scale(220), ImGuiInputTextFlags_None);
+
+				std::string needle = hatSearch;
+				for (auto& ch : needle)
+					if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+
+				std::vector<const char*> hatNames{ "None" };
+				std::vector<int> hatIds{ 0 };
+				const WearableData::Item* selectedMeta = nullptr;
+				for (const auto& item : WearableData::kItems)
+				{
+					if (spawnClass > 0 && !(item.classes & (1 << spawnClass)))
+						continue;
+					if (!needle.empty())
+					{
+						std::string hay = item.name;
+						for (auto& ch : hay)
+							if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+						if (hay.find(needle) == std::string::npos)
+							continue;
+					}
+					hatNames.push_back(item.name);
+					hatIds.push_back(item.id);
+					if (item.id == spawnHatId)
+						selectedMeta = &item;
+					if (hatIds.size() > 250 && !needle.empty())
+						break;
+				}
+				if (!selectedMeta)
+					spawnHatId = 0;
+				if (FDropdown("Cosmetic to spawn", &spawnHatId, hatNames, hatIds))
+				{
+					spawnStyle = -1;
+					selectedMeta = nullptr;
+					for (const auto& item : WearableData::kItems)
+					{
+						if (item.id == spawnHatId)
+						{
+							selectedMeta = &item;
+							break;
+						}
+					}
+				}
+				if (selectedMeta)
+				{
+					if (selectedMeta->paintable)
+					{
+						std::vector<const char*> pNames{ "Original" };
+						std::vector<int> pIds{ 0 };
+						for (const auto& p : WearableData::kPaints)
+						{
+							pNames.push_back(p.name);
+							pIds.push_back(p.id);
+						}
+						FDropdown("Spawner paint", &spawnPaint, pNames, pIds);
+					}
+					else
+						spawnPaint = 0;
+
+					std::vector<const char*> eNames{ "None" };
+					std::vector<int> eIds{ 0 };
+					for (const auto& e : WearableData::kEffects)
+					{
+						eNames.push_back(e.name);
+						eIds.push_back(e.id);
+					}
+					FDropdown("Spawner effect", &spawnEffect, eNames, eIds);
+
+					std::vector<const char*> sNames{ "Original" };
+					std::vector<int> sIds{ -1 };
+					for (const auto& s : WearableData::kStyles)
+					{
+						if (s.item == selectedMeta->id)
+						{
+							sNames.push_back(s.name);
+							sIds.push_back(s.id);
+						}
+					}
+					if (sIds.size() > 1)
+						FDropdown("Spawner style", &spawnStyle, sNames, sIds);
+					else
+						spawnStyle = -1;
+
+					FInputText("Hat nickname (optional)...", hatNick, H::Draw.Scale(220), ImGuiInputTextFlags_None);
+					if (FButton("Spawn & add to TF2 Backpack"))
+					{
+						int recordClass = spawnClass;
+						if (recordClass <= 0)
+						{
+							for (int c = 1; c <= 9; ++c)
+							{
+								if (selectedMeta->classes & (1 << c))
+								{
+									recordClass = c;
+									break;
+								}
+							}
+						}
+						if (recordClass <= 0)
+							recordClass = 1;
+						const std::string key = std::to_string(recordClass) + ":" + std::to_string(selectedMeta->id) + ":";
+						const std::string record = key + std::to_string(spawnPaint) + ":" + std::to_string(spawnEffect) + ":" + std::to_string(spawnStyle);
+						const std::string label = hatNick.empty() ? selectedMeta->name : hatNick;
+						auto& store = Vars::Skins::LocalInventory;
+						LocalInventory::Save(store.Value, true, key, record + ";", label);
+						store.Map[DEFAULT_BIND] = store.Value;
+						LocalInventory::Item spawned{ true, key, record, label };
+						if (F::SkinChanger.SpawnBackpackItem(spawned))
+						{
+							spawnFeedback = "Spawned " + label + " in your TF2 backpack!";
+							hatNick.clear();
+						}
+						else
+							spawnFeedback = "Could not spawn into TF2 backpack cache.";
+					}
+				}
+				if (!spawnFeedback.empty())
+					FText(spawnFeedback.c_str(), { 5, 5 });
+				FText("Works for unowned hats! Equip from your TF2 Loadout to wear in-game.", { 5, 5 });
+			} EndSection();
 		}
 
 		EndTable();

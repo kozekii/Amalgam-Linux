@@ -57,10 +57,17 @@ struct CGCClientSharedObjectTypeCache { int GetCacheCount() { return 0; } };
 struct CGCClientSharedObjectCache { CGCClientSharedObjectTypeCache* FindTypeCache(int) { return nullptr; } };
 struct CTFGCClientSystem { CGCClientSharedObjectCache* m_pSOCache() { return nullptr; } };
 struct ISteamUser { CSteamID GetSteamID() { return {}; } };
+struct IVModelInfoClient {
+ int GetModelIndex(const char*) { return -1; }
+ int RegisterDynamicModel(const char*, bool) { return -1; }
+ void AddRefDynamicModel(int) {}
+ void ReleaseDynamicModel(int) {}
+};
 namespace I {struct Engine {int GetLocalPlayer(){return 1;} bool IsPlayingDemo(){return false;} bool loading=false; bool IsInGame(){return true;}
  bool IsDrawingLoadingImage(){return loading;}} engine, *EngineClient=&engine;
  CTFGCClientSystem* TFGCClientSystem = nullptr;
  ISteamUser* SteamUser = nullptr;
+ IVModelInfoClient* ModelInfoClient = nullptr;
 }
 constexpr int DEFAULT_BIND=-1;
 namespace Vars::Skins {

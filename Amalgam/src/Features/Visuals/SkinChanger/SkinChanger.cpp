@@ -346,9 +346,10 @@ void CSkinChanger::RunWearables()
 	m_vEquipped.clear();
 	m_iWearableClass = 0;
 	auto* local = Vars::Skins::WearablesEnabled.Value && Ready() ? H::Entities.GetLocal() : nullptr;
-	if (!local || !local->IsAlive() || local->IsDormant())
+	if (!local || !local->IsAlive() || local->IsDormant() || !I::EngineClient->IsInGame())
 	{
 		m_mWorn.clear();
+		DestroySpawnedWearables();
 		return;
 	}
 
@@ -413,6 +414,7 @@ void CSkinChanger::RunWearables()
 			next.emplace(serial, old->second);
 	}
 	m_mWorn.swap(next);
+	UpdateClientWearables(local, m_iWearableClass);
 }
 
 bool CSkinChanger::Apply(CBaseEntity* pWeapon, const Skin_t& tSkin, const Skin_t& previous)
@@ -675,6 +677,10 @@ namespace
 	LazySignature_t tCEconItemAllocSite = {};
 	LazySignature_t tCEconItemAddAttr = {};
 	LazySignature_t tCEconItemEquip = {};
+	LazySignature_t tTFWearableCreate = {};
+	LazySignature_t tInitClientEntity = {};
+	LazySignature_t tSetModelIndex = {};
+	LazySignature_t tFollowEntity = {};
 
 	void* GetTFInventoryManager()
 	{
@@ -731,6 +737,65 @@ namespace
 		if (!uFn || !pEconItem)
 			return;
 		reinterpret_cast<void(__fastcall*)(void*, uint16_t, uint16_t)>(uFn)(pEconItem, unClass, unSlot);
+	}
+
+	CBaseEntity* CreateTFWearable()
+	{
+		const auto uFn = ResolveSignature(tTFWearableCreate, "client.dll", "48 83 EC 28 B9 E0 0E 00 00 E8 ? ? ? ? 48 85 C0 74 0C 48 8B C8 48 83 C4 28 E9 C1 FD FF FF");
+		if (!uFn)
+			return nullptr;
+		return reinterpret_cast<CBaseEntity*(__fastcall*)()>(uFn)();
+	}
+
+	bool InitializeAsClientEntity(CBaseEntity* pEnt, const char* pszModel, int renderGroup)
+	{
+		const auto uFn = ResolveSignature(tInitClientEntity, "client.dll", "48 89 5C 24 08 48 89 74 24 18 57 48 83 EC 20 41 8B F0 48 8B D9 48 85 D2 74 26");
+		if (!uFn || !pEnt)
+			return false;
+		return reinterpret_cast<bool(__fastcall*)(CBaseEntity*, const char*, int)>(uFn)(pEnt, pszModel, renderGroup);
+	}
+
+	void SetEntityModelIndex(CBaseEntity* pEnt, int iModelIndex)
+	{
+		const auto uFn = ResolveSignature(tSetModelIndex, "client.dll", "48 89 5C 24 10 57 48 83 EC 20 66 89 91 CC 00 00 00");
+		if (!uFn || !pEnt)
+			return;
+		reinterpret_cast<void(__fastcall*)(CBaseEntity*, int)>(uFn)(pEnt, iModelIndex);
+	}
+
+	void FollowEntity(CBaseEntity* pEnt, CBaseEntity* pTarget, bool bBoneMerge)
+	{
+		const auto uFn = ResolveSignature(tFollowEntity, "client.dll", "48 89 5C 24 08 57 48 83 EC 20 41 0F B6 F8 48 8B D9 48 85 D2 74 5C 45 33 C0");
+		if (!uFn || !pEnt)
+			return;
+		reinterpret_cast<void(__fastcall*)(CBaseEntity*, CBaseEntity*, bool)>(uFn)(pEnt, pTarget, bBoneMerge);
+	}
+
+	bool IsEconItemEquippedOnClass(void* pEconItem, int iClass)
+	{
+		if (!pEconItem || iClass <= 0)
+			return false;
+		const auto flags = *reinterpret_cast<const uint8_t*>(uintptr_t(pEconItem) + 0x5F);
+		if (flags & 0x2)
+		{
+			const auto eqClass = *reinterpret_cast<const uint16_t*>(uintptr_t(pEconItem) + 0x60);
+			const auto eqSlot = *reinterpret_cast<const uint16_t*>(uintptr_t(pEconItem) + 0x62);
+			return eqClass == uint16_t(iClass) && eqSlot != 0xFFFF;
+		}
+		const uintptr_t pCustom = *reinterpret_cast<const uintptr_t*>(uintptr_t(pEconItem) + 0x78);
+		if (pCustom)
+		{
+			const int count = *reinterpret_cast<const int*>(pCustom + 0x48);
+			const uintptr_t base = *reinterpret_cast<const uintptr_t*>(pCustom + 0x38);
+			for (int i = 0; i < count && base; ++i)
+			{
+				const auto c = *reinterpret_cast<const uint16_t*>(base + i * 4);
+				const auto s = *reinterpret_cast<const uint16_t*>(base + i * 4 + 2);
+				if (c == uint16_t(iClass) && s != 0xFFFF)
+					return true;
+			}
+		}
+		return false;
 	}
 
 	uint32_t FindFreeBackpackSlot(CGCClientSharedObjectTypeCache* pTypeCache)
@@ -958,6 +1023,7 @@ bool CSkinChanger::RemoveBackpackItem(uint64_t uItemID)
 	}
 
 	m_vBackpackItems.erase(it);
+	DestroySpawnedWearables();
 	return true;
 }
 
@@ -974,8 +1040,193 @@ int CSkinChanger::SyncBackpackFromInventory()
 
 void CSkinChanger::ClearBackpackItems()
 {
+	DestroySpawnedWearables();
 	while (!m_vBackpackItems.empty())
 		RemoveBackpackItem(m_vBackpackItems.back().uItemID);
+}
+
+void CSkinChanger::DestroySpawnedWearables()
+{
+	for (auto& sw : m_vSpawnedWearables)
+	{
+		if (sw.hEntity.Get())
+		{
+			auto* pEnt = sw.hEntity.Get();
+			// IClientNetworkable lives at pEnt + 0x10; Release() is vtable[1].
+			auto* pNet = reinterpret_cast<void*>(uintptr_t(pEnt) + 0x10);
+			U::Memory.CallVirtual<1, void>(pNet);
+		}
+		if (sw.bDynamicModel && sw.iModelIndex != -1 && I::ModelInfoClient)
+			I::ModelInfoClient->ReleaseDynamicModel(sw.iModelIndex);
+	}
+	m_vSpawnedWearables.clear();
+}
+
+void CSkinChanger::UpdateClientWearables(CBaseEntity* pLocal, int iClass)
+{
+	if (!pLocal || iClass <= 0 || !I::ModelInfoClient || !I::EngineClient->IsInGame())
+	{
+		DestroySpawnedWearables();
+		return;
+	}
+
+	std::vector<const BackpackEntry_t*> desired;
+	for (const auto& entry : m_vBackpackItems)
+	{
+		if (!entry.item.wearable || !entry.pEconItem)
+			continue;
+		if (!IsEconItemEquippedOnClass(entry.pEconItem, iClass))
+			continue;
+		// Skip if the server already spawned an owned copy of this exact hat.
+		if (std::find(m_vEquipped.begin(), m_vEquipped.end(), entry.iDefIndex) != m_vEquipped.end())
+			continue;
+		desired.push_back(&entry);
+	}
+
+	bool same = (desired.size() == m_vSpawnedWearables.size());
+	for (size_t i = 0; same && i < desired.size(); ++i)
+	{
+		const auto& sw = m_vSpawnedWearables[i];
+		if (sw.uItemID != desired[i]->uItemID || sw.iClass != iClass || !sw.hEntity.Get())
+			same = false;
+	}
+	if (same)
+	{
+		// Keep spawned wearables registered in m_mWorn for render-only paint tint.
+		for (size_t i = 0; i < desired.size(); ++i)
+		{
+			ParsedRecord_t meta{};
+			if (ParseRecordMeta(desired[i]->item, meta))
+			{
+				const auto serial = m_vSpawnedWearables[i].hEntity.ToInt();
+				m_mWorn[serial] = { { iClass, meta.iDefIndex }, { meta.iPaint, meta.iEffect, meta.iStyle } };
+			}
+		}
+		return;
+	}
+
+	DestroySpawnedWearables();
+	if (desired.empty())
+		return;
+
+	static const int offOwner = U::NetVars.GetNetVar("CBaseEntity", "m_hOwnerEntity");
+	static const int offTeam = U::NetVars.GetNetVar("CBaseEntity", "m_iTeamNum");
+	static const int offSkin = U::NetVars.GetNetVar("CBaseAnimating", "m_nSkin");
+	static const int offDef = U::NetVars.GetNetVar("CEconEntity", "m_iItemDefinitionIndex");
+	static const int offInit = U::NetVars.GetNetVar("CEconEntity", "m_bInitialized");
+	static const int offValid = U::NetVars.GetNetVar("CEconEntity", "m_bValidatedAttachedEntity");
+	static const int offQual = U::NetVars.GetNetVar("CEconEntity", "m_iEntityQuality");
+	static const int offLvl = U::NetVars.GetNetVar("CEconEntity", "m_iEntityLevel");
+	static const int offAcct = U::NetVars.GetNetVar("CEconEntity", "m_iAccountID");
+
+	const int iTeam = offTeam ? *reinterpret_cast<const int*>(uintptr_t(pLocal) + offTeam) : 2;
+
+	for (const auto* pEntry : desired)
+	{
+		// CEconItem::GetStaticData() is IEconItemInterface (pEconItem + 8) vtable[6].
+		auto* pDef = U::Memory.CallVirtual<6, void*>(reinterpret_cast<void*>(uintptr_t(pEntry->pEconItem) + 8));
+		if (!pDef)
+			continue;
+		// CTFItemDefinition::GetPlayerDisplayModel(int iClass) is vtable[11].
+		const char* pszModel = U::Memory.CallVirtual<11, const char*>(pDef, iClass);
+		if (!pszModel || !*pszModel)
+			pszModel = U::Memory.CallVirtual<11, const char*>(pDef, 0);
+		if (!pszModel || !*pszModel)
+			continue;
+
+		int iModel = I::ModelInfoClient->GetModelIndex(pszModel);
+		bool bDynamic = false;
+		if (iModel == -1)
+		{
+			iModel = I::ModelInfoClient->RegisterDynamicModel(pszModel, true);
+			if (iModel != -1)
+			{
+				I::ModelInfoClient->AddRefDynamicModel(iModel);
+				bDynamic = true;
+			}
+		}
+		if (iModel == -1)
+			continue;
+
+		CBaseEntity* pWearable = CreateTFWearable();
+		if (!pWearable)
+		{
+			if (bDynamic)
+				I::ModelInfoClient->ReleaseDynamicModel(iModel);
+			continue;
+		}
+		if (!InitializeAsClientEntity(pWearable, nullptr, 0))
+		{
+			U::Memory.CallVirtual<1, void>(reinterpret_cast<void*>(uintptr_t(pWearable) + 0x10));
+			if (bDynamic)
+				I::ModelInfoClient->ReleaseDynamicModel(iModel);
+			continue;
+		}
+
+		SetEntityModelIndex(pWearable, iModel);
+		if (offOwner)
+			*reinterpret_cast<int*>(uintptr_t(pWearable) + offOwner) = pLocal->GetRefEHandle().ToInt();
+		if (offTeam)
+			*reinterpret_cast<int*>(uintptr_t(pWearable) + offTeam) = iTeam;
+		if (offSkin)
+			*reinterpret_cast<int*>(uintptr_t(pWearable) + offSkin) = (iTeam == 3 ? 1 : 0);
+		if (offDef)
+			*reinterpret_cast<uint16_t*>(uintptr_t(pWearable) + offDef) = uint16_t(pEntry->iDefIndex);
+		if (offInit)
+			*reinterpret_cast<bool*>(uintptr_t(pWearable) + offInit) = true;
+		if (offValid)
+			*reinterpret_cast<bool*>(uintptr_t(pWearable) + offValid) = true;
+		if (offQual)
+			*reinterpret_cast<int*>(uintptr_t(pWearable) + offQual) = pEntry->iQuality;
+		if (offLvl)
+			*reinterpret_cast<int*>(uintptr_t(pWearable) + offLvl) = 100;
+		if (offAcct)
+			*reinterpret_cast<uint32_t*>(uintptr_t(pWearable) + offAcct) = *reinterpret_cast<const uint32_t*>(uintptr_t(pEntry->pEconItem) + 0x50);
+
+		FollowEntity(pWearable, pLocal, true);
+
+		ParsedRecord_t meta{};
+		if (ParseRecordMeta(pEntry->item, meta) && Resolve())
+		{
+			std::vector<Update> updates;
+			if (meta.iEffect > 0)
+				updates.push_back({ kAttrParticle, float(meta.iEffect) });
+			if (meta.iStyle >= 0)
+				updates.push_back({ kAttrStyle, float(meta.iStyle) });
+			if (meta.iPaint > 0)
+			{
+				for (const auto& pe : WearableData::kPaints)
+				{
+					if (pe.id == meta.iPaint)
+					{
+						updates.push_back({ 142, float(pe.red) });
+						if (pe.blue != pe.red)
+							updates.push_back({ 261, float(pe.blue) });
+						break;
+					}
+				}
+			}
+			CommitUpdates(pWearable, updates, true, false, true);
+		}
+		else
+		{
+			pWearable->OnPreDataChanged(DATA_UPDATE_CREATED);
+			pWearable->OnDataChanged(DATA_UPDATE_CREATED);
+		}
+
+		// C_BaseEntity::UpdateVisibility is vtable[91].
+		U::Memory.CallVirtual<91, void>(pWearable);
+
+		const auto& ref = pWearable->GetRefEHandle();
+		if (ref.IsValid())
+		{
+			EHANDLE hEnt{};
+			*reinterpret_cast<int*>(&hEnt) = ref.ToInt();
+			m_vSpawnedWearables.push_back({ pEntry->uItemID, iClass, pEntry->iDefIndex, iModel, bDynamic, hEnt });
+			if (ParseRecordMeta(pEntry->item, meta))
+				m_mWorn[ref.ToInt()] = { { iClass, meta.iDefIndex }, { meta.iPaint, meta.iEffect, meta.iStyle } };
+		}
+	}
 }
 
 void CSkinChanger::UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unClass, uint16_t unSlot)
@@ -1037,7 +1288,22 @@ bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uIte
 	}
 
 	// Sync equipped look into SkinChanger vars so it applies in-game too.
+	auto syncItem = it->item;
+	if (syncItem.wearable && unClass > 0)
+	{
+		const auto sep = syncItem.record.find(':');
+		if (sep != syncItem.record.npos)
+		{
+			const auto sep2 = syncItem.record.find(':', sep + 1);
+			if (sep2 != syncItem.record.npos)
+			{
+				const std::string rest = syncItem.record.substr(sep);
+				syncItem.record = std::to_string(unClass) + rest;
+				syncItem.key = std::to_string(unClass) + syncItem.record.substr(std::to_string(unClass).size(), sep2 - sep + 1);
+			}
+		}
+	}
 	auto& target = it->item.wearable ? Vars::Skins::WearableConfig : Vars::Skins::Config;
-	target.Map[DEFAULT_BIND] = target.Value = LocalInventory::Equip(target.Value, it->item);
+	target.Map[DEFAULT_BIND] = target.Value = LocalInventory::Equip(target.Value, syncItem);
 	return true;
 }

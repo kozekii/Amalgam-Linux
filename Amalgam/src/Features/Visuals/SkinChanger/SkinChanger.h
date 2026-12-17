@@ -98,6 +98,7 @@ public:
 	bool RemoveBackpackItem(uint64_t uItemID);
 	int SyncBackpackFromInventory();
 	void ClearBackpackItems();
+	void DestroySpawnedWearables();
 	bool HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot);
 	void UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unClass, uint16_t unSlot);
 	const std::vector<BackpackEntry_t>& GetBackpackItems() const { return m_vBackpackItems; }
@@ -105,8 +106,21 @@ public:
 	std::vector<HeldWeapon_t> GetHeldWeapons();
 
 private:
+	struct SpawnedWearable_t
+	{
+		uint64_t uItemID = 0;
+		int iClass = 0;
+		int iDefIndex = 0;
+		int iModelIndex = -1;
+		bool bDynamicModel = false;
+		EHANDLE hEntity = {};
+	};
+
+	void UpdateClientWearables(CBaseEntity* pLocal, int iClass);
+
 	uint64_t m_uNextFakeID = 0;
 	std::vector<BackpackEntry_t> m_vBackpackItems;
+	std::vector<SpawnedWearable_t> m_vSpawnedWearables;
 };
 
 ADD_FEATURE(CSkinChanger, SkinChanger);
