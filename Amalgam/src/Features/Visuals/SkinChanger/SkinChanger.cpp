@@ -29,7 +29,6 @@ namespace
 	LazySignature_t tGetItemSchema = {};
 	LazySignature_t tGetAttributeDefinition = {};
 	LazySignature_t tSetRuntimeAttributeValue = {};
-	LazySignature_t tInitializeAttributes = {};
 
 	uintptr_t ResolveSignature(LazySignature_t& tSignature, const char* sModule, const char* sPattern)
 	{
@@ -100,15 +99,6 @@ namespace
 		return reinterpret_cast<uint16_t*>(uintptr_t(pEntity) + nOffset);
 	}
 
-	void InitializeAttributes(CBaseEntity* pEntity)
-	{
-		const auto uAddress = ResolveSignature(tInitializeAttributes, "client.dll", "48 89 5C 24 08 57 48 83 EC 40 48 8B D9 48 81 C1 38 0C 00 00 48 8B D3 48 8B 01 FF 50 20 83 BB 94 0C 00 00 01 74 1E 48 8D");
-		if (!uAddress)
-			return;
-
-		reinterpret_cast<void(__fastcall*)(void*)>(uAddress)(pEntity);
-	}
-
 	bool Ready()
 	{
 		return I::EngineClient->IsInGame() && !I::EngineClient->IsDrawingLoadingImage();
@@ -128,6 +118,8 @@ namespace
 			return true;
 		if (skin.iPaintKit == SkinData::kAustralium)
 			return SkinData::AussieName(weapon) != nullptr;
+		if (!SkinData::Paintable(weapon))
+			return false;
 		for (const auto& kit : SkinData::kKits)
 			if (kit.iId == skin.iPaintKit)
 				return true;
@@ -149,9 +141,6 @@ bool CSkinChanger::Resolve()
 		m_bSignaturesValid = false;
 	if (!ResolveSignature(tSetRuntimeAttributeValue, "client.dll", "48 89 5C 24 10 55 56 57 48 8B EC 48 83 EC 50 44"))
 		m_bSignaturesValid = false;
-	if (!ResolveSignature(tInitializeAttributes, "client.dll", "48 89 5C 24 08 57 48 83 EC 40 48 8B D9 48 81 C1 38 0C 00 00 48 8B D3 48 8B 01 FF 50 20 83 BB 94 0C 00 00 01 74 1E 48 8D"))
-		m_bSignaturesValid = false;
-
 	if (!GetEconOffset("m_AttributeList"))
 		m_bSignaturesValid = false;
 	if (!GetEconOffset("m_iItemDefinitionIndex"))
@@ -270,7 +259,18 @@ namespace
 {
 	struct Update { int index; float value; void* definition = nullptr; };
 
-	bool CommitUpdates(CBaseEntity* entity, std::vector<Update>& updates, bool wearable = false)
+	// Client effects use the packed entity handle, not the server's slot index.
+	void StopAttached(CBaseEntity* owner)
+	{
+		if (!owner || owner->IsDormant() || !owner->GetRefEHandle().IsValid())
+			return;
+		CEffectData data{};
+		data.m_nEntIndex = owner->GetRefEHandle().ToInt();
+		H::Particles.DispatchEffect("ParticleEffectStop", data);
+	}
+
+	bool CommitUpdates(CBaseEntity* entity, std::vector<Update>& updates, bool wearable,
+		bool replaceEffect, bool rebuild, int finishDefinition = 0)
 	{
 		if (updates.empty())
 			return false;
@@ -283,7 +283,7 @@ namespace
 			list = reinterpret_cast<CAttributeList*>(uintptr_t(entity) + offset);
 		}
 		auto* schema = GetSchema();
-		if (!list || !schema || !tSetRuntimeAttributeValue.uAddress || !tInitializeAttributes.uAddress)
+		if (!list || !schema || !tSetRuntimeAttributeValue.uAddress)
 			return false;
 
 		for (auto& update : updates)
@@ -293,12 +293,33 @@ namespace
 				return false;
 		}
 
+		auto* def = finishDefinition ? GetDefIndex(entity) : nullptr;
+		if (finishDefinition && !def)
+			return false;
+		if (replaceEffect)
+		{
+			StopAttached(entity);
+			auto* local = H::Entities.GetLocal();
+			if (!wearable && local && local->m_hActiveWeapon().Get() == entity)
+			{
+				auto* extra = entity->As<CTFWeaponBase>()->m_hExtraWearableViewModel().Get();
+				StopAttached(extra ? extra : local->m_hViewModel().Get());
+			}
+		}
+
+		// TF2 populates the material override and resets particle visibility
+		// only on the creation path. Do not replay it on every frame/seed tick.
+		const auto change = rebuild ? DATA_UPDATE_CREATED : DATA_UPDATE_DATATABLE_CHANGED;
+		entity->OnPreDataChanged(change);
+		const int original = def ? *def : 0;
+		if (def)
+			*def = static_cast<uint16_t>(finishDefinition);
 		const auto set = reinterpret_cast<void(__fastcall*)(void*, void*, float)>(tSetRuntimeAttributeValue.uAddress);
 		for (const auto& update : updates)
 			set(list, update.definition, update.value);
-		// The weapon initializer has no validated wearable contract.
-		if (!wearable)
-			InitializeAttributes(entity);
+		entity->OnDataChanged(change);
+		if (def && *def == finishDefinition)
+			*def = static_cast<uint16_t>(original);
 		return true;
 	}
 
@@ -337,9 +358,7 @@ void CSkinChanger::RunWearables()
 			continue;
 		m_vEquipped.push_back(id);
 		auto it = m_mWearables.find(key);
-		if (it == m_mWearables.end())
-			continue;
-		const auto& choice = it->second;
+		const auto choice = it == m_mWearables.end() ? Wearables::Choice{} : it->second;
 		const auto& handle = entity->GetRefEHandle();
 		if (!handle.IsValid())
 			continue;
@@ -351,6 +370,9 @@ void CSkinChanger::RunWearables()
 			next.emplace(serial, desired);
 			continue;
 		}
+		const auto prior = old != m_mWorn.end() && old->second.first == key ? old->second.second : Wearables::Choice{};
+		if (choice == Wearables::Choice{} && prior == Wearables::Choice{})
+			continue;
 		if (!Resolve())
 			continue;
 		std::vector<Update> updates;
@@ -365,19 +387,30 @@ void CSkinChanger::RunWearables()
 				break;
 			}
 		}
-		if (choice.effect)
+		else if (prior.paint)
+		{
+			updates.push_back({ 142, 0.f });
+			updates.push_back({ 261, 0.f });
+		}
+		if (choice.effect || prior.effect)
 			updates.push_back({ kAttrParticle, float(choice.effect) });
-		if (choice.style >= 0)
-			updates.push_back({ kAttrStyle, float(choice.style) });
-		if (CommitUpdates(entity, updates, true))
-			next.emplace(serial, desired);
+		if (choice.style >= 0 || prior.style >= 0)
+			updates.push_back({ kAttrStyle, float(std::max(0, choice.style)) });
+		const bool changed = prior.effect != choice.effect;
+		if (CommitUpdates(entity, updates, true, prior.effect && changed, changed || prior.style != choice.style))
+		{
+			if (it != m_mWearables.end())
+				next.emplace(serial, desired);
+		}
+		else if (prior != Wearables::Choice{})
+			next.emplace(serial, old->second);
 	}
 	m_mWorn.swap(next);
 }
 
-bool CSkinChanger::Apply(CBaseEntity* pWeapon, const Skin_t& tSkin)
+bool CSkinChanger::Apply(CBaseEntity* pWeapon, const Skin_t& tSkin, const Skin_t& previous)
 {
-	if (tSkin.Empty())
+	if (tSkin.Empty() && previous.Empty())
 		return false;
 
 	std::vector<Update> updates;
@@ -395,15 +428,27 @@ bool CSkinChanger::Apply(CBaseEntity* pWeapon, const Skin_t& tSkin)
 		updates.push_back({ kAttrSeedLo, std::bit_cast<float>(tSkin.iSeed) });
 		updates.push_back({ kAttrSeedHi, 0.f });
 	}
-	if (tSkin.iEffect)
+	if (previous.iPaintKit == SkinData::kAustralium && tSkin.iPaintKit != SkinData::kAustralium)
+	{
+		updates.push_back({ kAttrAustralium, 0.f });
+		updates.push_back({ kAttrStyle, 0.f });
+	}
+	if (previous.iPaintKit >= 0 && tSkin.iPaintKit < 0)
+		updates.push_back({ kAttrPaintKit, 0.f });
+	if (tSkin.iEffect || previous.iEffect)
 		updates.push_back({ kAttrParticle, static_cast<float>(tSkin.iEffect) });
-	return CommitUpdates(pWeapon, updates);
+	const auto* def = GetDefIndex(pWeapon);
+	if (!def)
+		return false;
+	const int finish = tSkin.iPaintKit == SkinData::kOriginal ? 0 : SkinData::FinishDefinition(*def);
+	const bool changed = previous.iEffect != tSkin.iEffect;
+	return CommitUpdates(pWeapon, updates, false, previous.iEffect && changed,
+		changed || previous.iPaintKit != tSkin.iPaintKit, finish);
 }
 
 void CSkinChanger::Run()
 {
-	// Let TF2 replace the item on refresh. Removing attributes is not restoration:
-	// they may have been present before the override.
+	// Never walk engine-owned attribute storage to remove individual entries.
 	if (!Vars::Skins::Enabled.Value || !Ready())
 	{
 		m_mApplied.clear();
@@ -411,7 +456,7 @@ void CSkinChanger::Run()
 	}
 
 	SyncFromVars();
-	if (m_mSkins.empty())
+	if (m_mSkins.empty() && m_mApplied.empty())
 	{
 		m_mApplied.clear();
 		return;
@@ -435,17 +480,27 @@ void CSkinChanger::Run()
 		if (!def)
 			continue;
 		const int id = *def;
-		const auto skin = m_mSkins.find(id);
-		if (skin == m_mSkins.end() || skin->second.Empty())
+		const int key = handle.ToInt();
+		if (next.contains(key))
 			continue;
-
-		const int key = handle.ToInt(); // Includes the entity serial, unlike the address.
+		const auto skin = m_mSkins.find(id);
+		const Skin_t desired = skin == m_mSkins.end() ? Skin_t{} : skin->second;
 		const auto previous = m_mApplied.find(key);
-		if (previous != m_mApplied.end() && previous->second.iDefIndex == id
-			&& previous->second.tSkin == skin->second)
+		const Skin_t prior = previous != m_mApplied.end() && previous->second.iDefIndex == id
+			? previous->second.tSkin : Skin_t{};
+		if (desired == prior)
+		{
+			if (!desired.Empty())
+				next.emplace(key, previous->second);
+			continue;
+		}
+		if (Resolve() && Apply(weapon, desired, prior))
+		{
+			if (!desired.Empty())
+				next.emplace(key, Applied_t{ id, desired });
+		}
+		else if (!prior.Empty())
 			next.emplace(key, previous->second);
-		else if (!next.contains(key) && Resolve() && Apply(weapon, skin->second))
-			next.emplace(key, Applied_t{ id, skin->second });
 	}
 	m_mApplied.swap(next);
 }
@@ -473,10 +528,114 @@ std::vector<HeldWeapon_t> CSkinChanger::GetHeldWeapons()
 		// Avoid calling the item-name virtual on a partially constructed item.
 		if (*pDefIndex)
 		{
-			const char* name = SkinData::AussieName(*pDefIndex);
-			vWeapons.push_back({ *pDefIndex, std::string(name ? name : "Weapon") + " #" + std::to_string(*pDefIndex) });
+			int id = *pDefIndex;
+			for (const auto& entry : m_renderOverrides)
+				if (entry.handle.Get() == pWeapon && entry.replacement == id)
+					id = entry.original;
+			const auto* info = SkinData::WeaponInfo(id);
+			vWeapons.push_back({ id, info ? std::string(info->name) : "Unknown weapon #" + std::to_string(id) });
 		}
 	}
 
 	return vWeapons;
+}
+
+// Present the matching upgradeable definition while TF2 resolves draw materials.
+// Never persist it into network processing, loadout selection or the config key.
+void CSkinChanger::BeginRender()
+{
+	EndRender();
+	if (m_mApplied.empty() || !Vars::Skins::Enabled.Value || !Ready())
+		return;
+	auto* local = H::Entities.GetLocal();
+	if (!local || !local->IsAlive() || local->IsDormant())
+		return;
+	for (int i = 0; i < MAX_WEAPONS; ++i)
+	{
+		const auto& handle = local->m_hMyWeapons()[i];
+		auto it = m_mApplied.find(handle.ToInt());
+		if (it == m_mApplied.end() || it->second.tSkin.iPaintKit == SkinData::kOriginal)
+			continue;
+		const int id = it->second.iDefIndex, replacement = SkinData::FinishDefinition(id);
+		if (id == replacement)
+			continue;
+		auto* weapon = handle.Get();
+		if (!weapon || weapon->IsDormant())
+			continue;
+		auto* def = GetDefIndex(weapon);
+		if (!def || *def != id)
+			continue;
+		m_renderOverrides.push_back({ EHANDLE(handle), id, replacement });
+		*def = static_cast<uint16_t>(replacement);
+	}
+}
+
+void CSkinChanger::EndRender()
+{
+	for (const auto& entry : m_renderOverrides)
+	{
+		if (auto* entity = entry.handle.Get())
+		{
+			auto* def = GetDefIndex(entity);
+			if (def && *def == entry.replacement)
+				*def = static_cast<uint16_t>(entry.original);
+		}
+	}
+	m_renderOverrides.clear();
+}
+
+// Draw-time overrides are per model. A skin family from a weapon model must
+// never be applied to arms, props or an unrelated wearable.
+CSkinChanger::DrawAppearance CSkinChanger::AppearanceFor(CBaseEntity* entity, int skinCount) const
+{
+	DrawAppearance result;
+	if (!entity || (m_mWorn.empty() && m_mApplied.empty()))
+		return result;
+	const int serial = entity->GetRefEHandle().ToInt();
+	auto worn = m_mWorn.find(serial);
+	auto weapon = m_mApplied.find(serial);
+	auto* local = H::Entities.GetLocal();
+	if (!local || !local->IsAlive())
+		return result;
+	const bool blue = local->m_iTeamNum() == 3;
+	if (worn != m_mWorn.end() && Vars::Skins::WearablesEnabled.Value)
+	{
+		const auto& [key, choice] = worn->second;
+		if (local->m_iClass() != key.first || entity->m_hOwnerEntity().Get() != local)
+			return result;
+		if (choice.style >= 0)
+			for (const auto& entry : WearableData::kStyles)
+				if (entry.item == key.second && entry.id == choice.style)
+				{
+					result.skin = blue ? entry.blue : entry.red;
+					break;
+				}
+		if (choice.paint)
+			for (const auto& entry : WearableData::kPaints)
+				if (entry.id == choice.paint)
+				{
+					result.tint = blue ? entry.blue : entry.red;
+					break;
+				}
+	}
+	else if (Vars::Skins::Enabled.Value)
+	{
+		if (entity == local->m_hViewModel().Get())
+			weapon = m_mApplied.find(local->m_hActiveWeapon().ToInt());
+		if (weapon == m_mApplied.end() || weapon->second.tSkin.iPaintKit != SkinData::kAustralium)
+			return result;
+		// Style 1 uses families 8/9 for these definitions, 2/3 for the rest.
+		switch (SkinData::FinishDefinition(weapon->second.iDefIndex))
+		{
+		case 194: case 197: case 200: case 201: case 202:
+		case 205: case 207: case 208: case 211:
+			result.skin = blue ? 9 : 8;
+			break;
+		default:
+			result.skin = blue ? 3 : 2;
+		}
+	}
+	if (result.skin >= skinCount)
+		result.skin = -1;
+	return result;
 }

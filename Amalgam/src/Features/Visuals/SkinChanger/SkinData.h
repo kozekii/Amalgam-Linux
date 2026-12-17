@@ -1,15 +1,51 @@
 #pragma once
+#include "WearableData.h"
 
 namespace SkinData
 {
 	inline constexpr int kOriginal = -1;
 	inline constexpr int kAustralium = -2;
 
-	// Only definitions with the alternate weapon style; stock and upgradeable
-	// definitions are distinct. Do not redirect the player's actual item.
-	inline constexpr const char* AussieName(int id)
+	// Local presentation only: stock definitions lack paintkit_base or style 1.
+	inline constexpr int FinishDefinition(int id)
 	{
 		switch (id)
+		{
+		case 4: return 194;
+		case 7: return 197;
+		case 9: case 10: case 11: case 12: return 199;
+		case 13: return 200;
+		case 14: return 201;
+		case 15: return 202;
+		case 16: return 203;
+		case 18: return 205;
+		case 19: return 206;
+		case 20: return 207;
+		case 21: return 208;
+		case 22: case 23: return 209;
+		case 24: return 210;
+		case 29: return 211;
+		default: return id;
+		}
+	}
+
+	inline const WearableData::Weapon* WeaponInfo(int id)
+	{
+		for (const auto& item : WearableData::kWeapons)
+			if (item.id == id)
+				return &item;
+		return nullptr;
+	}
+
+	inline bool Paintable(int id)
+	{
+		const auto* item = WeaponInfo(FinishDefinition(id));
+		return item && item->paintable;
+	}
+
+	inline constexpr const char* AussieName(int id)
+	{
+		switch (FinishDefinition(id))
 		{
 		case 16: case 203: return "SMG";
 		case 36: return "Blutsauger";

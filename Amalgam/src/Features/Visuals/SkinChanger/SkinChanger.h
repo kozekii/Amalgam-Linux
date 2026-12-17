@@ -48,9 +48,23 @@ private:
 	std::string SerializeConfig();
 
 	void SyncFromVars();
-	bool Apply(CBaseEntity* pWeapon, const Skin_t& tSkin);
+	bool Apply(CBaseEntity* pWeapon, const Skin_t& tSkin, const Skin_t& previous);
+
+	struct RenderOverride
+	{
+		EHANDLE handle;
+		int original, replacement;
+	};
+	std::vector<RenderOverride> m_renderOverrides;
 
 public:
+	struct DrawAppearance
+	{
+		int skin = -1, tint = -1;
+	};
+	DrawAppearance AppearanceFor(CBaseEntity* entity, int skinCount) const;
+	void BeginRender();
+	void EndRender();
 	void Run();
 	void RunWearables();
 	int m_iWearableClass = 0;

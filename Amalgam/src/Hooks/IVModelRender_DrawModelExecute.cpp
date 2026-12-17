@@ -1,6 +1,7 @@
 #include "../SDK/SDK.h"
 
 #include "../Features/Visuals/Chams/Chams.h"
+#include "../Features/Visuals/SkinChanger/SkinChanger.h"
 #include "../Features/Visuals/Glow/Glow.h"
 #include "../Features/Visuals/Materials/Materials.h"
 #include "../Features/Visuals/CameraWindow/CameraWindow.h"
@@ -27,7 +28,8 @@ MAKE_HOOK(IVModelRender_DrawModelExecute, U::Memory.GetVirtual(I::ModelRender, 1
 	if (F::Chams.m_mEntities.contains(pInfo.entity_index))
 		return;
 
-	auto pEntity = I::ClientEntityList->GetClientEntity(pInfo.entity_index)->As<CBaseEntity>();
+	auto* client = pInfo.entity_index > 0 ? I::ClientEntityList->GetClientEntity(pInfo.entity_index) : nullptr;
+	auto* pEntity = client ? client->As<CBaseEntity>() : nullptr;
 	if (pEntity && pEntity->IsWearableVM() /*pEntity->IsViewmodel()*/)
 	{
 		F::Glow.RenderViewmodel(pState, pInfo, pBoneToWorld);
@@ -35,6 +37,28 @@ MAKE_HOOK(IVModelRender_DrawModelExecute, U::Memory.GetVirtual(I::ModelRender, 1
 			return;
 	}
 
+	if (pEntity && pState.m_pStudioHdr && pInfo.pRenderable == static_cast<IClientRenderable*>(pEntity))
+	{
+		const auto appearance = F::SkinChanger.AppearanceFor(pEntity, pState.m_pStudioHdr->numskinfamilies);
+		if (appearance.skin >= 0 || appearance.tint >= 0)
+		{
+			auto draw = pInfo;
+			if (appearance.skin >= 0)
+				draw.skin = appearance.skin;
+			if (appearance.tint < 0)
+				return CALL_ORIGINAL(rcx, pState, draw, pBoneToWorld);
+
+			// Preview tint even when the item view has cached the old paint.
+			float saved[3];
+			I::RenderView->GetColorModulation(saved);
+			const int rgb = appearance.tint;
+			I::RenderView->SetColorModulation(saved[0] * ((rgb >> 16) & 255) / 255.f,
+				saved[1] * ((rgb >> 8) & 255) / 255.f, saved[2] * (rgb & 255) / 255.f);
+			CALL_ORIGINAL(rcx, pState, draw, pBoneToWorld);
+			I::RenderView->SetColorModulation(saved);
+			return;
+		}
+	}
 	CALL_ORIGINAL(rcx, pState, pInfo, pBoneToWorld);
 }
 

@@ -21,10 +21,16 @@ MAKE_HOOK(CHLClient_FrameStageNotify, U::Memory.GetVirtual(I::Client, 35), void,
 {
 	DEBUG_RETURN(CHLClient_FrameStageNotify, rcx, curStage);
 
+	if (G::Unload || curStage == FRAME_NET_UPDATE_START)
+		F::SkinChanger.EndRender();
 	if (G::Unload)
 		return CALL_ORIGINAL(rcx, curStage);
 
+	if (curStage == FRAME_RENDER_START)
+		F::SkinChanger.BeginRender();
 	CALL_ORIGINAL(rcx, curStage);
+	if (curStage == FRAME_RENDER_END)
+		F::SkinChanger.EndRender();
 
 	switch (curStage)
 	{

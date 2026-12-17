@@ -1235,10 +1235,13 @@ void CMenu::MenuVisuals(int iTab)
 							vKitNames.push_back("Australium");
 							vKitValues.push_back(SkinData::kAustralium);
 						}
-						for (auto& tKit : SkinData::kKits)
+						if (SkinData::Paintable(Vars::Skins::SelectedWeapon.Value))
 						{
-							vKitNames.push_back(tKit.sName);
-							vKitValues.push_back(tKit.iId);
+							for (auto& tKit : SkinData::kKits)
+							{
+								vKitNames.push_back(tKit.sName);
+								vKitValues.push_back(tKit.iId);
+							}
 						}
 						FDropdown(Vars::Skins::PaintKit, vKitNames, vKitValues);
 						if (Vars::Skins::PaintKit.Value >= 0)
