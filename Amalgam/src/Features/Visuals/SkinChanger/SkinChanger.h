@@ -99,6 +99,7 @@ public:
 	int SyncBackpackFromInventory();
 	void ClearBackpackItems();
 	bool HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot);
+	void UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unClass, uint16_t unSlot);
 	const std::vector<BackpackEntry_t>& GetBackpackItems() const { return m_vBackpackItems; }
 
 	std::vector<HeldWeapon_t> GetHeldWeapons();

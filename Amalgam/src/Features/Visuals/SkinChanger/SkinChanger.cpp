@@ -673,6 +673,8 @@ namespace
 	LazySignature_t tTFInventoryManager = {};
 	LazySignature_t tCEconItemCtor = {};
 	LazySignature_t tCEconItemAllocSite = {};
+	LazySignature_t tCEconItemAddAttr = {};
+	LazySignature_t tCEconItemEquip = {};
 
 	void* GetTFInventoryManager()
 	{
@@ -705,6 +707,32 @@ namespace
 		return reinterpret_cast<void*(__fastcall*)(void*)>(uCtor)(pMem);
 	}
 
+	void AddEconAttributeRaw(void* pEconItem, uint16_t uAttrDef, uint32_t uRawValue)
+	{
+		const auto uFn = ResolveSignature(tCEconItemAddAttr, "client.dll", "40 53 48 83 EC 20 48 8B D9 48 8B 49 78 48 85 C9 74 05 8B 41 10");
+		if (!uFn || !pEconItem)
+			return;
+		void* pAttr = reinterpret_cast<void*(__fastcall*)(void*)>(uFn)(pEconItem);
+		if (!pAttr)
+			return;
+		*reinterpret_cast<uint16_t*>(uintptr_t(pAttr) + 0x0) = uAttrDef;
+		*reinterpret_cast<uint64_t*>(uintptr_t(pAttr) + 0x8) = 0;
+		*reinterpret_cast<uint32_t*>(uintptr_t(pAttr) + 0x8) = uRawValue;
+	}
+
+	void AddEconAttributeFloat(void* pEconItem, uint16_t uAttrDef, float flValue)
+	{
+		AddEconAttributeRaw(pEconItem, uAttrDef, std::bit_cast<uint32_t>(flValue));
+	}
+
+	void EquipEconItem(void* pEconItem, uint16_t unClass, uint16_t unSlot)
+	{
+		const auto uFn = ResolveSignature(tCEconItemEquip, "client.dll", "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 20 0F B6 41 5F 41 0F B7 E8 0F B7 FA");
+		if (!uFn || !pEconItem)
+			return;
+		reinterpret_cast<void(__fastcall*)(void*, uint16_t, uint16_t)>(uFn)(pEconItem, unClass, unSlot);
+	}
+
 	uint32_t FindFreeBackpackSlot(CGCClientSharedObjectTypeCache* pTypeCache)
 	{
 		std::vector<bool> used(1024, false);
@@ -730,11 +758,29 @@ namespace
 		return 1;
 	}
 
-	bool ParseRecordMeta(const LocalInventory::Item& item, int& iDefIndex, int& iQuality, int& iStyle)
+	struct ParsedRecord_t
 	{
-		iDefIndex = 0;
-		iQuality = 6; // Unique
-		iStyle = -1;
+		int iDefIndex = 0;
+		int iQuality = 6; // Unique
+		int iStyle = -1;
+		bool bWearable = false;
+		// Weapon fields
+		int iPaintKit = -1;
+		int iWear = 0;
+		int iSeed = 0;
+		int iEffect = 0;
+		bool bFestive = false;
+		int iTier = 0;
+		int iSheen = 1;
+		int iKillstreaker = 2002;
+		// Wearable fields
+		int iPaint = 0;
+	};
+
+	bool ParseRecordMeta(const LocalInventory::Item& item, ParsedRecord_t& out)
+	{
+		out = {};
+		out.bWearable = item.wearable;
 
 		if (item.wearable)
 		{
@@ -742,39 +788,48 @@ namespace
 			if (parsed.empty())
 				return false;
 			const auto& [key, choice] = *parsed.begin();
-			iDefIndex = key.second;
-			iStyle = choice.style;
+			out.iDefIndex = key.second;
+			out.iStyle = choice.style;
+			out.iEffect = choice.effect;
+			out.iPaint = choice.paint;
 			if (choice.effect > 0)
-				iQuality = 5; // Unusual
-			return iDefIndex > 0;
+				out.iQuality = 5; // Unusual
+			return out.iDefIndex > 0;
 		}
 
-		// Weapon record: defIndex:paintKit:wear:seed:effect:festive:tier:sheen:killstreaker
+		// Weapon record: defIndex:paintKit:wear:seed[:effect[:festive:tier:sheen:killstreaker]]
 		std::string_view sv = item.record;
-		auto nextInt = [&sv](int& out) -> bool
+		auto nextInt = [&sv](int& dst) -> bool
 		{
 			if (sv.empty())
 				return false;
 			const auto sep = sv.find(':');
 			const auto tok = sv.substr(0, sep);
 			sv.remove_prefix(sep == sv.npos ? sv.size() : sep + 1);
-			const auto res = std::from_chars(tok.data(), tok.data() + tok.size(), out);
+			const auto res = std::from_chars(tok.data(), tok.data() + tok.size(), dst);
 			return res.ec == std::errc{} && res.ptr == tok.data() + tok.size();
 		};
-		int paintKit = -1, wear = 0, seed = 0, effect = 0;
-		if (!nextInt(iDefIndex) || iDefIndex <= 0)
+		int festive = 0;
+		if (!nextInt(out.iDefIndex) || out.iDefIndex <= 0)
 			return false;
-		iDefIndex = SkinData::FinishDefinition(iDefIndex);
-		nextInt(paintKit);
-		nextInt(wear);
-		nextInt(seed);
-		nextInt(effect);
-		if (effect > 0)
-			iQuality = 5; // Unusual
-		else if (paintKit == SkinData::kAustralium)
-			iQuality = 11; // Strange (Australium)
-		else if (paintKit >= 0)
-			iQuality = 15; // Decorated
+		out.iDefIndex = SkinData::FinishDefinition(out.iDefIndex);
+		nextInt(out.iPaintKit);
+		nextInt(out.iWear);
+		nextInt(out.iSeed);
+		nextInt(out.iEffect);
+		if (nextInt(festive))
+			out.bFestive = (festive == 1);
+		nextInt(out.iTier);
+		nextInt(out.iSheen);
+		nextInt(out.iKillstreaker);
+		out.iWear = std::clamp(out.iWear, 0, int(std::size(SkinData::kWear)) - 1);
+
+		if (out.iEffect > 0)
+			out.iQuality = 5; // Unusual
+		else if (out.iPaintKit == SkinData::kAustralium)
+			out.iQuality = 11; // Strange (Australium)
+		else if (out.iPaintKit >= 0)
+			out.iQuality = 15; // Decorated
 		return true;
 	}
 }
@@ -793,8 +848,8 @@ bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item)
 	if (!pTypeCache || !pInv)
 		return false;
 
-	int iDefIndex = 0, iQuality = 6, iStyle = -1;
-	if (!ParseRecordMeta(item, iDefIndex, iQuality, iStyle))
+	ParsedRecord_t meta{};
+	if (!ParseRecordMeta(item, meta))
 		return false;
 
 	for (const auto& existing : m_vBackpackItems)
@@ -814,19 +869,68 @@ bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item)
 	*reinterpret_cast<uint64_t*>(uintptr_t(pEconItem) + 0x48) = uItemID;
 	*reinterpret_cast<uint32_t*>(uintptr_t(pEconItem) + 0x50) = uint32_t(ownerSteamID & 0xFFFFFFFFu);
 	*reinterpret_cast<uint32_t*>(uintptr_t(pEconItem) + 0x54) = uSlot;
-	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x58) = uint16_t(iDefIndex);
+	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x58) = uint16_t(meta.iDefIndex);
 	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5A) = 100;
-	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5B) = uint8_t(iQuality);
+	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5B) = uint8_t(meta.iQuality);
 	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5C) = 0;
 	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5D) = 0;
-	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5E) = uint8_t(iStyle >= 0 ? iStyle : 0);
+	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5E) = uint8_t(meta.iStyle >= 0 ? meta.iStyle : 0);
 	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x60) = 0;
 	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x62) = 0xFFFF;
+
+	// Attach dynamic attributes before SOCreated so TF2 generates the full name,
+	// tooltip/description, quality styling, and 3D icon preview automatically.
+	if (meta.bWearable)
+	{
+		if (meta.iPaint > 0)
+		{
+			for (const auto& entry : WearableData::kPaints)
+			{
+				if (entry.id == meta.iPaint)
+				{
+					AddEconAttributeFloat(pEconItem, 142, float(entry.red));
+					if (entry.blue != entry.red)
+						AddEconAttributeFloat(pEconItem, 261, float(entry.blue));
+					break;
+				}
+			}
+		}
+		if (meta.iEffect > 0)
+			AddEconAttributeFloat(pEconItem, kAttrParticle, float(meta.iEffect));
+		if (meta.iStyle >= 0)
+			AddEconAttributeFloat(pEconItem, kAttrStyle, float(meta.iStyle));
+	}
+	else
+	{
+		if (meta.bFestive)
+			AddEconAttributeFloat(pEconItem, kAttrFestive, 1.f);
+		if (meta.iTier > 0)
+			AddEconAttributeFloat(pEconItem, kAttrTier, float(meta.iTier));
+		if (meta.iTier >= 2)
+			AddEconAttributeFloat(pEconItem, kAttrSheen, float(meta.iSheen));
+		if (meta.iTier == 3)
+			AddEconAttributeFloat(pEconItem, kAttrKillstreaker, float(meta.iKillstreaker));
+		if (meta.iPaintKit == SkinData::kAustralium)
+		{
+			AddEconAttributeRaw(pEconItem, kAttrAustralium, 1u);
+			AddEconAttributeFloat(pEconItem, kAttrStyle, 1.f);
+		}
+		else if (meta.iPaintKit >= 0)
+		{
+			AddEconAttributeRaw(pEconItem, kAttrPaintKit, uint32_t(meta.iPaintKit));
+			AddEconAttributeFloat(pEconItem, kAttrWear, SkinData::kWear[meta.iWear]);
+			AddEconAttributeFloat(pEconItem, kAttrInspect, 1.f);
+			AddEconAttributeRaw(pEconItem, kAttrSeedLo, uint32_t(meta.iSeed));
+			AddEconAttributeRaw(pEconItem, kAttrSeedHi, 0u);
+		}
+		if (meta.iEffect > 0)
+			AddEconAttributeFloat(pEconItem, kAttrParticle, float(meta.iEffect));
+	}
 
 	U::Memory.CallVirtual<2, bool>(pTypeCache, pEconItem); // AddObject
 	U::Memory.CallVirtual<0, void>(pInv, &ownerSteamID, pEconItem, 4); // SOCreated (eSOCacheEvent_Incremental = 4)
 
-	m_vBackpackItems.push_back({ uItemID, pEconItem, item, iDefIndex, iQuality, iStyle });
+	m_vBackpackItems.push_back({ uItemID, pEconItem, item, meta.iDefIndex, meta.iQuality, meta.iStyle });
 	return true;
 }
 
@@ -874,6 +978,43 @@ void CSkinChanger::ClearBackpackItems()
 		RemoveBackpackItem(m_vBackpackItems.back().uItemID);
 }
 
+void CSkinChanger::UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unClass, uint16_t unSlot)
+{
+	if (!pPlayerInventory)
+		return;
+	const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pPlayerInventory) + 0x8);
+	for (auto& entry : m_vBackpackItems)
+	{
+		if (!entry.pEconItem)
+			continue;
+		const auto flags = *reinterpret_cast<const uint8_t*>(uintptr_t(entry.pEconItem) + 0x5F);
+		const auto eqClass = *reinterpret_cast<const uint16_t*>(uintptr_t(entry.pEconItem) + 0x60);
+		const auto eqSlot = *reinterpret_cast<const uint16_t*>(uintptr_t(entry.pEconItem) + 0x62);
+		const uintptr_t pCustom = *reinterpret_cast<const uintptr_t*>(uintptr_t(entry.pEconItem) + 0x78);
+		bool matches = ((flags & 0x2) && eqClass == unClass && eqSlot == unSlot);
+		if (!matches && pCustom)
+		{
+			const int count = *reinterpret_cast<const int*>(uintptr_t(pCustom) + 0x48);
+			const auto base = *reinterpret_cast<const uintptr_t*>(uintptr_t(pCustom) + 0x38);
+			for (int i = 0; i < count && base; ++i)
+			{
+				const auto c = *reinterpret_cast<const uint16_t*>(base + i * 4);
+				const auto s = *reinterpret_cast<const uint16_t*>(base + i * 4 + 2);
+				if (c == unClass && s == unSlot)
+				{
+					matches = true;
+					break;
+				}
+			}
+		}
+		if (matches)
+		{
+			EquipEconItem(entry.pEconItem, unClass, 0xFFFF);
+			U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, entry.pEconItem, 4); // SOUpdated
+		}
+	}
+}
+
 bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot)
 {
 	if (uItemID < kFakeItemBase)
@@ -884,8 +1025,10 @@ bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uIte
 	if (it == m_vBackpackItems.end() || !it->pEconItem)
 		return false;
 
-	*reinterpret_cast<uint16_t*>(uintptr_t(it->pEconItem) + 0x60) = unClass;
-	*reinterpret_cast<uint16_t*>(uintptr_t(it->pEconItem) + 0x62) = unSlot;
+	if (pPlayerInventory && unSlot != 0xFFFF)
+		UnequipFakeItemsInSlot(pPlayerInventory, unClass, unSlot);
+
+	EquipEconItem(it->pEconItem, unClass, unSlot);
 
 	if (pPlayerInventory)
 	{

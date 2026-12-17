@@ -67,8 +67,13 @@ MAKE_SIGNATURE(CInventoryManager_EquipItemInLoadoutHelper, "client.dll", "48 89 
 MAKE_HOOK(CInventoryManager_EquipItemInLoadoutHelper, S::CInventoryManager_EquipItemInLoadoutHelper(), void,
 	void* rcx, void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot)
 {
-	if (!G::Unload && uItemID >= CSkinChanger::kFakeItemBase && F::SkinChanger.HandleEquipBackpackItem(pPlayerInventory, uItemID, unClass, unSlot))
-		return;
+	if (!G::Unload)
+	{
+		if (uItemID >= CSkinChanger::kFakeItemBase && F::SkinChanger.HandleEquipBackpackItem(pPlayerInventory, uItemID, unClass, unSlot))
+			return;
+		if (unSlot != 0xFFFF)
+			F::SkinChanger.UnequipFakeItemsInSlot(pPlayerInventory, unClass, unSlot);
+	}
 
 	CALL_ORIGINAL(rcx, pPlayerInventory, uItemID, unClass, unSlot);
 }
