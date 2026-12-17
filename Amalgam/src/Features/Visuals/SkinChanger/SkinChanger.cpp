@@ -764,6 +764,7 @@ namespace
 		int paintKit = -1, wear = 0, seed = 0, effect = 0;
 		if (!nextInt(iDefIndex) || iDefIndex <= 0)
 			return false;
+		iDefIndex = SkinData::FinishDefinition(iDefIndex);
 		nextInt(paintKit);
 		nextInt(wear);
 		nextInt(seed);
@@ -806,12 +807,12 @@ bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item)
 	if (!pEconItem)
 		return false;
 
-	const CSteamID steamID = I::SteamUser->GetSteamID();
+	const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pInv) + 0x8);
 	const uint64_t uItemID = kFakeItemBase + m_uNextFakeID++;
 	const uint32_t uSlot = FindFreeBackpackSlot(pTypeCache);
 
 	*reinterpret_cast<uint64_t*>(uintptr_t(pEconItem) + 0x48) = uItemID;
-	*reinterpret_cast<uint32_t*>(uintptr_t(pEconItem) + 0x50) = steamID.GetAccountID();
+	*reinterpret_cast<uint32_t*>(uintptr_t(pEconItem) + 0x50) = uint32_t(ownerSteamID & 0xFFFFFFFFu);
 	*reinterpret_cast<uint32_t*>(uintptr_t(pEconItem) + 0x54) = uSlot;
 	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x58) = uint16_t(iDefIndex);
 	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5A) = 100;
@@ -823,7 +824,7 @@ bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item)
 	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x62) = 0xFFFF;
 
 	U::Memory.CallVirtual<2, bool>(pTypeCache, pEconItem); // AddObject
-	U::Memory.CallVirtual<0, void>(pInv, &steamID, pEconItem, 1); // SOCreated
+	U::Memory.CallVirtual<0, void>(pInv, &ownerSteamID, pEconItem, 4); // SOCreated (eSOCacheEvent_Incremental = 4)
 
 	m_vBackpackItems.push_back({ uItemID, pEconItem, item, iDefIndex, iQuality, iStyle });
 	return true;
@@ -842,9 +843,11 @@ bool CSkinChanger::RemoveBackpackItem(uint64_t uItemID)
 		{
 			auto* pTypeCache = pSOCache->FindTypeCache(1);
 			auto* pInv = GetLocalPlayerInventory();
-			const CSteamID steamID = I::SteamUser->GetSteamID();
 			if (pInv)
-				U::Memory.CallVirtual<4, void>(pInv, &steamID, it->pEconItem, 1); // SODestroyed
+			{
+				const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pInv) + 0x8);
+				U::Memory.CallVirtual<4, void>(pInv, &ownerSteamID, it->pEconItem, 4); // SODestroyed (eSOCacheEvent_Incremental = 4)
+			}
 			if (pTypeCache)
 				U::Memory.CallVirtual<4, void>(pTypeCache, it->pEconItem); // RemoveObject
 		}
@@ -884,10 +887,10 @@ bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uIte
 	*reinterpret_cast<uint16_t*>(uintptr_t(it->pEconItem) + 0x60) = unClass;
 	*reinterpret_cast<uint16_t*>(uintptr_t(it->pEconItem) + 0x62) = unSlot;
 
-	if (pPlayerInventory && I::SteamUser)
+	if (pPlayerInventory)
 	{
-		const CSteamID steamID = I::SteamUser->GetSteamID();
-		U::Memory.CallVirtual<2, void>(pPlayerInventory, &steamID, it->pEconItem, 1); // SOUpdated
+		const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pPlayerInventory) + 0x8);
+		U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, it->pEconItem, 4); // SOUpdated (eSOCacheEvent_Incremental = 4)
 	}
 
 	// Sync equipped look into SkinChanger vars so it applies in-game too.
