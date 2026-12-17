@@ -110,7 +110,10 @@ public:
 	std::vector<OwnedItem_t> GetOwnedBackpackItems() const;
 	bool SetOwnedItemQuality(uint64_t uItemID, int iQuality);
 	void RestoreOwnedItemQualities();
-	bool HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot);
+	bool HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot, bool& bForwardToGC, uint64_t& uForwardItemID);
+	void HandleEquipRealItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot);
+	void OnSOUpdated(void* pEconItem);
+	void InvalidateApplied();
 	void UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unClass, uint16_t unSlot);
 	const std::vector<BackpackEntry_t>& GetBackpackItems() const { return m_vBackpackItems; }
 
@@ -121,6 +124,7 @@ private:
 	{
 		uint64_t uItemID = 0;
 		int iClass = 0;
+		int iTeam = 0;
 		int iDefIndex = 0;
 		int iModelIndex = -1;
 		bool bDynamicModel = false;
@@ -133,6 +137,12 @@ private:
 	std::vector<BackpackEntry_t> m_vBackpackItems;
 	std::vector<SpawnedWearable_t> m_vSpawnedWearables;
 	std::unordered_map<uint64_t, uint8_t> m_mOriginalQualities;
+	std::unordered_map<uint32_t, uint64_t> m_mActiveFakeSlot;
+	int m_iLastWeaponTeam = 0;
+	int m_iLastWeaponClass = 0;
+	int m_iLastWearableTeam = 0;
+	bool m_bReapplyWeapons = false;
+	bool m_bReapplyWearables = false;
 };
 
 ADD_FEATURE(CSkinChanger, SkinChanger);

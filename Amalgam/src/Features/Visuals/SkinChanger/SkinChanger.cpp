@@ -360,6 +360,19 @@ void CSkinChanger::RunWearables()
 		m_mWearables = Wearables::Parse(config);
 	}
 	m_iWearableClass = local->m_iClass();
+	const int curTeam = local->m_iTeamNum();
+	if (m_bReapplyWearables)
+	{
+		m_bReapplyWearables = false;
+		m_iLastWearableTeam = curTeam;
+		m_mWorn.clear();
+		DestroySpawnedWearables();
+	}
+	else if (curTeam != m_iLastWearableTeam)
+	{
+		m_iLastWearableTeam = curTeam;
+		DestroySpawnedWearables();
+	}
 	decltype(m_mWorn) next;
 	for (auto* entity : H::Entities.GetGroup(EntityEnum::LocalCosmetics))
 	{
@@ -484,6 +497,12 @@ void CSkinChanger::Run()
 	{
 		m_mApplied.clear();
 		return;
+	}
+
+	if (m_bReapplyWeapons)
+	{
+		m_bReapplyWeapons = false;
+		m_mApplied.clear();
 	}
 
 	decltype(m_mApplied) next;
@@ -798,6 +817,68 @@ namespace
 		return false;
 	}
 
+	bool IsEconItemEquippedInSlot(void* pEconItem, uint16_t unClass, uint16_t unSlot)
+	{
+		if (!pEconItem || unClass == 0 || unSlot == 0xFFFF)
+			return false;
+		const auto flags = *reinterpret_cast<const uint8_t*>(uintptr_t(pEconItem) + 0x5F);
+		if (flags & 0x2)
+		{
+			const auto eqClass = *reinterpret_cast<const uint16_t*>(uintptr_t(pEconItem) + 0x60);
+			const auto eqSlot = *reinterpret_cast<const uint16_t*>(uintptr_t(pEconItem) + 0x62);
+			return eqClass == unClass && eqSlot == unSlot;
+		}
+		const uintptr_t pCustom = *reinterpret_cast<const uintptr_t*>(uintptr_t(pEconItem) + 0x78);
+		if (pCustom)
+		{
+			const int count = *reinterpret_cast<const int*>(pCustom + 0x48);
+			const uintptr_t base = *reinterpret_cast<const uintptr_t*>(pCustom + 0x38);
+			for (int i = 0; i < count && base; ++i)
+			{
+				const auto c = *reinterpret_cast<const uint16_t*>(base + i * 4);
+				const auto s = *reinterpret_cast<const uint16_t*>(base + i * 4 + 2);
+				if (c == unClass && s == unSlot)
+					return true;
+			}
+		}
+		return false;
+	}
+
+	// Removes the equipped entry for unClass, matching CEconItem::Equip's removal prologue.
+	bool UnequipEconItemFromClass(void* pEconItem, uint16_t unClass)
+	{
+		if (!pEconItem || unClass == 0)
+			return false;
+		auto* pFlags = reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5F);
+		if (*pFlags & 0x2)
+		{
+			if (*reinterpret_cast<const uint16_t*>(uintptr_t(pEconItem) + 0x60) == unClass)
+			{
+				*pFlags &= ~uint8_t(0x2);
+				*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x60) = 0;
+				*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x62) = 0xFFFF;
+				return true;
+			}
+			return false;
+		}
+		const uintptr_t pCustom = *reinterpret_cast<const uintptr_t*>(uintptr_t(pEconItem) + 0x78);
+		if (!pCustom)
+			return false;
+		auto* pCount = reinterpret_cast<int*>(pCustom + 0x48);
+		const uintptr_t base = *reinterpret_cast<const uintptr_t*>(pCustom + 0x38);
+		for (int i = 0; i < *pCount && base; ++i)
+		{
+			if (*reinterpret_cast<const uint16_t*>(base + i * 4) == unClass)
+			{
+				if (i < *pCount - 1)
+					*reinterpret_cast<uint32_t*>(base + i * 4) = *reinterpret_cast<const uint32_t*>(base + (*pCount - 1) * 4);
+				--(*pCount);
+				return true;
+			}
+		}
+		return false;
+	}
+
 	uint32_t FindFreeBackpackSlot(CGCClientSharedObjectTypeCache* pTypeCache)
 	{
 		std::vector<bool> used(1024, false);
@@ -1042,6 +1123,7 @@ int CSkinChanger::SyncBackpackFromInventory()
 
 void CSkinChanger::ClearBackpackItems()
 {
+	m_mActiveFakeSlot.clear();
 	DestroySpawnedWearables();
 	RestoreOwnedItemQualities();
 	while (!m_vBackpackItems.empty())
@@ -1216,11 +1298,13 @@ void CSkinChanger::UpdateClientWearables(CBaseEntity* pLocal, int iClass)
 		desired.push_back(&entry);
 	}
 
+	static const int offTeam = U::NetVars.GetNetVar("CBaseEntity", "m_iTeamNum");
+	const int curTeam = offTeam ? *reinterpret_cast<const int*>(uintptr_t(pLocal) + offTeam) : 2;
 	bool same = (desired.size() == m_vSpawnedWearables.size());
 	for (size_t i = 0; same && i < desired.size(); ++i)
 	{
 		const auto& sw = m_vSpawnedWearables[i];
-		if (sw.uItemID != desired[i]->uItemID || sw.iClass != iClass || !sw.hEntity.Get())
+		if (sw.uItemID != desired[i]->uItemID || sw.iClass != iClass || sw.iTeam != curTeam || !sw.hEntity.Get())
 			same = false;
 	}
 	if (same)
@@ -1243,7 +1327,6 @@ void CSkinChanger::UpdateClientWearables(CBaseEntity* pLocal, int iClass)
 		return;
 
 	static const int offOwner = U::NetVars.GetNetVar("CBaseEntity", "m_hOwnerEntity");
-	static const int offTeam = U::NetVars.GetNetVar("CBaseEntity", "m_iTeamNum");
 	static const int offSkin = U::NetVars.GetNetVar("CBaseAnimating", "m_nSkin");
 	static const int offDef = U::NetVars.GetNetVar("CEconEntity", "m_iItemDefinitionIndex");
 	static const int offInit = U::NetVars.GetNetVar("CEconEntity", "m_bInitialized");
@@ -1252,7 +1335,7 @@ void CSkinChanger::UpdateClientWearables(CBaseEntity* pLocal, int iClass)
 	static const int offLvl = U::NetVars.GetNetVar("CEconEntity", "m_iEntityLevel");
 	static const int offAcct = U::NetVars.GetNetVar("CEconEntity", "m_iAccountID");
 
-	const int iTeam = offTeam ? *reinterpret_cast<const int*>(uintptr_t(pLocal) + offTeam) : 2;
+	const int iTeam = curTeam;
 
 	for (const auto* pEntry : desired)
 	{
@@ -1355,7 +1438,7 @@ void CSkinChanger::UpdateClientWearables(CBaseEntity* pLocal, int iClass)
 		{
 			EHANDLE hEnt{};
 			*reinterpret_cast<int*>(&hEnt) = ref.ToInt();
-			m_vSpawnedWearables.push_back({ pEntry->uItemID, iClass, pEntry->iDefIndex, iModel, bDynamic, hEnt });
+			m_vSpawnedWearables.push_back({ pEntry->uItemID, iClass, iTeam, pEntry->iDefIndex, iModel, bDynamic, hEnt });
 			if (ParseRecordMeta(pEntry->item, meta))
 				m_mWorn[ref.ToInt()] = { { iClass, meta.iDefIndex }, { meta.iPaint, meta.iEffect, meta.iStyle } };
 		}
@@ -1367,41 +1450,86 @@ void CSkinChanger::UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unCla
 	if (!pPlayerInventory)
 		return;
 	const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pPlayerInventory) + 0x8);
+	bool removedWearable = false;
 	for (auto& entry : m_vBackpackItems)
 	{
 		if (!entry.pEconItem)
 			continue;
-		const auto flags = *reinterpret_cast<const uint8_t*>(uintptr_t(entry.pEconItem) + 0x5F);
-		const auto eqClass = *reinterpret_cast<const uint16_t*>(uintptr_t(entry.pEconItem) + 0x60);
-		const auto eqSlot = *reinterpret_cast<const uint16_t*>(uintptr_t(entry.pEconItem) + 0x62);
-		const uintptr_t pCustom = *reinterpret_cast<const uintptr_t*>(uintptr_t(entry.pEconItem) + 0x78);
-		bool matches = ((flags & 0x2) && eqClass == unClass && eqSlot == unSlot);
-		if (!matches && pCustom)
+		if (IsEconItemEquippedInSlot(entry.pEconItem, unClass, unSlot))
 		{
-			const int count = *reinterpret_cast<const int*>(uintptr_t(pCustom) + 0x48);
-			const auto base = *reinterpret_cast<const uintptr_t*>(uintptr_t(pCustom) + 0x38);
-			for (int i = 0; i < count && base; ++i)
+			if (UnequipEconItemFromClass(entry.pEconItem, unClass))
 			{
-				const auto c = *reinterpret_cast<const uint16_t*>(base + i * 4);
-				const auto s = *reinterpret_cast<const uint16_t*>(base + i * 4 + 2);
-				if (c == unClass && s == unSlot)
+				U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, entry.pEconItem, 4); // SOUpdated
+				if (entry.item.wearable)
+					removedWearable = true;
+			}
+		}
+	}
+	if (removedWearable)
+		DestroySpawnedWearables();
+}
+
+void CSkinChanger::InvalidateApplied()
+{
+	m_bReapplyWeapons = true;
+	m_bReapplyWearables = true;
+}
+
+void CSkinChanger::OnSOUpdated(void* pEconItem)
+{
+	if (!pEconItem || m_mActiveFakeSlot.empty())
+		return;
+	// CSharedObject::GetTypeID() is vtable[1]; k_EEconTypeItem == 1.
+	if (U::Memory.CallVirtual<1, int>(pEconItem) != 1)
+		return;
+	const uint64_t uID = *reinterpret_cast<const uint64_t*>(uintptr_t(pEconItem) + 0x48);
+	if (uID >= kFakeItemBase)
+		return;
+	for (const auto& [slotKey, fakeID] : m_mActiveFakeSlot)
+	{
+		const uint16_t unClass = uint16_t(slotKey >> 16);
+		const uint16_t unSlot = uint16_t(slotKey & 0xFFFFu);
+		if (IsEconItemEquippedInSlot(pEconItem, unClass, unSlot))
+			UnequipEconItemFromClass(pEconItem, unClass);
+	}
+}
+
+void CSkinChanger::HandleEquipRealItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot)
+{
+	const uint32_t slotKey = (uint32_t(unClass) << 16) | unSlot;
+	const bool hadFake = (m_mActiveFakeSlot.erase(slotKey) > 0);
+	UnequipFakeItemsInSlot(pPlayerInventory, unClass, unSlot);
+
+	// If the user switched back to the same real item already equipped on the GC,
+	// Valve's GC won't send a fresh SOUpdated — restore its local Equipped badge now.
+	if (hadFake && pPlayerInventory && uItemID != 0xFFFFFFFFFFFFFFFFULL && I::TFGCClientSystem)
+	{
+		auto* pSOCache = I::TFGCClientSystem->m_pSOCache();
+		auto* pTypeCache = pSOCache ? pSOCache->FindTypeCache(1) : nullptr;
+		if (pTypeCache)
+		{
+			const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pPlayerInventory) + 0x8);
+			const int nCount = pTypeCache->GetCacheCount();
+			const auto pBase = *reinterpret_cast<uintptr_t*>(uintptr_t(pTypeCache) + 8);
+			for (int i = 0; i < nCount && pBase; ++i)
+			{
+				auto* pObj = *reinterpret_cast<void**>(pBase + 8 * uintptr_t(i));
+				if (pObj && *reinterpret_cast<const uint64_t*>(uintptr_t(pObj) + 0x48) == uItemID)
 				{
-					matches = true;
+					EquipEconItem(pObj, unClass, unSlot);
+					U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, pObj, 4);
 					break;
 				}
 			}
 		}
-		if (matches)
-		{
-			EquipEconItem(entry.pEconItem, unClass, 0xFFFF);
-			U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, entry.pEconItem, 4); // SOUpdated
-		}
 	}
 }
 
-bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot)
+bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot, bool& bForwardToGC, uint64_t& uForwardItemID)
 {
-	if (uItemID < kFakeItemBase)
+	bForwardToGC = false;
+	uForwardItemID = 0xFFFFFFFFFFFFFFFFULL;
+	if (uItemID < kFakeItemBase || uItemID == 0xFFFFFFFFFFFFFFFFULL)
 		return false;
 
 	auto it = std::find_if(m_vBackpackItems.begin(), m_vBackpackItems.end(),
@@ -1409,16 +1537,93 @@ bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uIte
 	if (it == m_vBackpackItems.end() || !it->pEconItem)
 		return false;
 
+	const uint32_t slotKey = (uint32_t(unClass) << 16) | unSlot;
+	if (unSlot != 0xFFFF)
+		m_mActiveFakeSlot[slotKey] = uItemID;
+	else
+	{
+		for (auto sit = m_mActiveFakeSlot.begin(); sit != m_mActiveFakeSlot.end(); )
+		{
+			if ((sit->first >> 16) == unClass && sit->second == uItemID)
+				sit = m_mActiveFakeSlot.erase(sit);
+			else
+				++sit;
+		}
+	}
+
 	if (pPlayerInventory && unSlot != 0xFFFF)
 		UnequipFakeItemsInSlot(pPlayerInventory, unClass, unSlot);
 
-	EquipEconItem(it->pEconItem, unClass, unSlot);
+	// Check real items in SOCache: clear any duplicate local Equipped badge in this slot,
+	// and decide which real item ID (or stock/empty ~0ULL) to forward to Valve's GC.
+	uint64_t uPrevRealInSlot = 0xFFFFFFFFFFFFFFFFULL;
+	uint64_t uMatchingRealWeapon = 0xFFFFFFFFFFFFFFFFULL;
+	const int targetFinishDef = it->item.wearable ? it->iDefIndex : SkinData::FinishDefinition(it->iDefIndex);
+	if (pPlayerInventory && unSlot != 0xFFFF && I::TFGCClientSystem)
+	{
+		auto* pSOCache = I::TFGCClientSystem->m_pSOCache();
+		auto* pTypeCache = pSOCache ? pSOCache->FindTypeCache(1) : nullptr;
+		if (pTypeCache)
+		{
+			const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pPlayerInventory) + 0x8);
+			const int nCount = pTypeCache->GetCacheCount();
+			const auto pBase = *reinterpret_cast<uintptr_t*>(uintptr_t(pTypeCache) + 8);
+			for (int i = 0; i < nCount && pBase; ++i)
+			{
+				auto* pObj = *reinterpret_cast<void**>(pBase + 8 * uintptr_t(i));
+				if (!pObj)
+					continue;
+				const uint64_t realID = *reinterpret_cast<const uint64_t*>(uintptr_t(pObj) + 0x48);
+				if (realID >= kFakeItemBase)
+					continue;
+				const int realDef = *reinterpret_cast<const uint16_t*>(uintptr_t(pObj) + 0x58);
+				if (!it->item.wearable && uMatchingRealWeapon == 0xFFFFFFFFFFFFFFFFULL &&
+					(realDef == it->iDefIndex || SkinData::FinishDefinition(realDef) == targetFinishDef))
+				{
+					uMatchingRealWeapon = realID;
+				}
+				if (IsEconItemEquippedInSlot(pObj, unClass, unSlot))
+				{
+					uPrevRealInSlot = realID;
+					if (UnequipEconItemFromClass(pObj, unClass))
+						U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, pObj, 4); // SOUpdated
+				}
+			}
+		}
+	}
+
+	if (unSlot != 0xFFFF)
+	{
+		if (it->item.wearable)
+		{
+			// Unequip the real cosmetic on the server so it doesn't clip under our spawned hat.
+			if (uPrevRealInSlot != 0xFFFFFFFFFFFFFFFFULL)
+			{
+				bForwardToGC = true;
+				uForwardItemID = 0xFFFFFFFFFFFFFFFFULL;
+			}
+		}
+		else
+		{
+			// Equip the matching real weapon (or stock ~0ULL) on the server so the player actually holds it.
+			uForwardItemID = uMatchingRealWeapon;
+			bForwardToGC = (uForwardItemID != uPrevRealInSlot);
+		}
+	}
+
+	if (unSlot == 0xFFFF)
+		UnequipEconItemFromClass(it->pEconItem, unClass);
+	else
+		EquipEconItem(it->pEconItem, unClass, unSlot);
 
 	if (pPlayerInventory)
 	{
 		const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pPlayerInventory) + 0x8);
 		U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, it->pEconItem, 4); // SOUpdated (eSOCacheEvent_Incremental = 4)
 	}
+
+	if (it->item.wearable)
+		DestroySpawnedWearables();
 
 	// Sync equipped look into SkinChanger vars so it applies in-game too.
 	auto syncItem = it->item;

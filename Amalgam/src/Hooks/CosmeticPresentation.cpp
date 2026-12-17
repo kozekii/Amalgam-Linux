@@ -34,8 +34,16 @@ MAKE_HOOK(CosmeticDeathNotice, U::Memory.GetVirtual(I::GameEventManager, 12), IG
 	void* rcx, bf_read* buffer)
 {
 	auto* event = CALL_ORIGINAL(rcx, buffer);
-	if (!G::Unload)
+	if (!G::Unload && event)
+	{
 		LocalDeathNotice(event);
+		const char* name = event->GetName();
+		if (name && (std::strcmp(name, "player_spawn") == 0 || std::strcmp(name, "post_inventory_application") == 0 || std::strcmp(name, "player_team") == 0))
+		{
+			if (I::EngineClient->GetPlayerForUserID(event->GetInt("userid")) == I::EngineClient->GetLocalPlayer())
+				F::SkinChanger.InvalidateApplied();
+		}
+	}
 	return event;
 }
 
@@ -63,17 +71,38 @@ MAKE_HOOK(CosmeticTint, TintBind(), void, void* rcx, void* renderable)
 }
 
 MAKE_SIGNATURE(CInventoryManager_EquipItemInLoadoutHelper, "client.dll", "48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC ? 41 0F B7 F1 49 8B D8 4C 8B DA 49 83 F8 FF", 0x0);
+MAKE_SIGNATURE(CTFPlayerInventory_SOUpdated, "client.dll", "48 89 5C 24 08 57 48 83 EC 20 41 8B F9 49 8B D8 E8 ? ? ? ? 48 8B 03 48 8B CB FF 50 08 83 F8 01", 0x0);
 
 MAKE_HOOK(CInventoryManager_EquipItemInLoadoutHelper, S::CInventoryManager_EquipItemInLoadoutHelper(), void,
 	void* rcx, void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot)
 {
 	if (!G::Unload)
 	{
-		if (uItemID >= CSkinChanger::kFakeItemBase && F::SkinChanger.HandleEquipBackpackItem(pPlayerInventory, uItemID, unClass, unSlot))
-			return;
-		if (unSlot != 0xFFFF)
-			F::SkinChanger.UnequipFakeItemsInSlot(pPlayerInventory, unClass, unSlot);
+		if (uItemID != 0xFFFFFFFFFFFFFFFFULL && uItemID >= CSkinChanger::kFakeItemBase)
+		{
+			bool bForward = false;
+			uint64_t uForwardID = 0xFFFFFFFFFFFFFFFFULL;
+			if (F::SkinChanger.HandleEquipBackpackItem(pPlayerInventory, uItemID, unClass, unSlot, bForward, uForwardID))
+			{
+				if (bForward)
+					CALL_ORIGINAL(rcx, pPlayerInventory, uForwardID, unClass, unSlot);
+				return;
+			}
+		}
+		else if (unSlot != 0xFFFF)
+		{
+			F::SkinChanger.HandleEquipRealItem(pPlayerInventory, uItemID, unClass, unSlot);
+		}
 	}
 
 	CALL_ORIGINAL(rcx, pPlayerInventory, uItemID, unClass, unSlot);
+}
+
+MAKE_HOOK(CTFPlayerInventory_SOUpdated, S::CTFPlayerInventory_SOUpdated(), void,
+	void* rcx, const void* pSteamID, void* pObject, int eEvent)
+{
+	if (!G::Unload && pObject && eEvent == 4)
+		F::SkinChanger.OnSOUpdated(pObject);
+
+	CALL_ORIGINAL(rcx, pSteamID, pObject, eEvent);
 }
