@@ -61,3 +61,14 @@ MAKE_HOOK(CosmeticTint, TintBind(), void, void* rcx, void* renderable)
 		}
 	}
 }
+
+MAKE_SIGNATURE(CInventoryManager_EquipItemInLoadoutHelper, "client.dll", "48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC ? 41 0F B7 F1 49 8B D8 4C 8B DA 49 83 F8 FF", 0x0);
+
+MAKE_HOOK(CInventoryManager_EquipItemInLoadoutHelper, S::CInventoryManager_EquipItemInLoadoutHelper(), void,
+	void* rcx, void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot)
+{
+	if (!G::Unload && uItemID >= CSkinChanger::kFakeItemBase && F::SkinChanger.HandleEquipBackpackItem(pPlayerInventory, uItemID, unClass, unSlot))
+		return;
+
+	CALL_ORIGINAL(rcx, pPlayerInventory, uItemID, unClass, unSlot);
+}

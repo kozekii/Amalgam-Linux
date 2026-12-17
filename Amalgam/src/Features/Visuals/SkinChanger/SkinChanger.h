@@ -2,6 +2,7 @@
 #include "../../../SDK/SDK.h"
 
 #include "Wearables.h"
+#include "LocalInventory.h"
 
 struct Skin_t
 {
@@ -81,8 +82,30 @@ private:
 	std::unordered_map<int, std::pair<Wearables::Key, Wearables::Choice>> m_mWorn;
 
 public:
+	static constexpr uint64_t kFakeItemBase = 0xF000000000000001ULL;
+
+	struct BackpackEntry_t
+	{
+		uint64_t uItemID = 0;
+		void* pEconItem = nullptr;
+		LocalInventory::Item item = {};
+		int iDefIndex = 0;
+		int iQuality = 6;
+		int iStyle = -1;
+	};
+
+	bool SpawnBackpackItem(const LocalInventory::Item& item);
+	bool RemoveBackpackItem(uint64_t uItemID);
+	int SyncBackpackFromInventory();
+	void ClearBackpackItems();
+	bool HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot);
+	const std::vector<BackpackEntry_t>& GetBackpackItems() const { return m_vBackpackItems; }
 
 	std::vector<HeldWeapon_t> GetHeldWeapons();
+
+private:
+	uint64_t m_uNextFakeID = 0;
+	std::vector<BackpackEntry_t> m_vBackpackItems;
 };
 
 ADD_FEATURE(CSkinChanger, SkinChanger);

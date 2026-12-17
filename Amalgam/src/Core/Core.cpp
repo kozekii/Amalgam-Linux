@@ -6,6 +6,7 @@
 #include "../Features/ImGui/Menu/Menu.h"
 #include "../Features/EnginePrediction/EnginePrediction.h"
 #include "../Features/Visuals/Materials/Materials.h"
+#include "../Features/Visuals/SkinChanger/SkinChanger.h"
 #include "../Features/Visuals/Visuals.h"
 #include "../Features/Spectate/Spectate.h"
 #include "../SDK/Events/Events.h"
@@ -140,6 +141,7 @@ void CCore::Unload()
 	}
 
 	G::Unload = true;
+	F::SkinChanger.ClearBackpackItems();
 	m_bFailed2 = !U::Hooks.Unload() || m_bFailed2;
 	U::BytePatches.Unload();
 	H::Events.Unload();

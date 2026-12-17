@@ -667,3 +667,231 @@ bool CSkinChanger::IsAustraliumKill(int attacker, int victim, int definition) co
 			return true;
 	return false;
 }
+
+namespace
+{
+	LazySignature_t tTFInventoryManager = {};
+	LazySignature_t tCEconItemCtor = {};
+	LazySignature_t tCEconItemAllocSite = {};
+
+	void* GetTFInventoryManager()
+	{
+		const auto uAddress = ResolveSignature(tTFInventoryManager, "client.dll", "48 8D 05 ? ? ? ? C3 CC CC CC CC CC CC CC CC 48 83 EC 38 4C 8D 0D");
+		if (!uAddress)
+			return nullptr;
+		return reinterpret_cast<void*(__fastcall*)()>(uAddress)();
+	}
+
+	void* GetLocalPlayerInventory()
+	{
+		auto* pMgr = GetTFInventoryManager();
+		return pMgr ? reinterpret_cast<void*>(uintptr_t(pMgr) + 0x198) : nullptr;
+	}
+
+	void* AllocAndConstructEconItem()
+	{
+		const auto uAllocSite = ResolveSignature(tCEconItemAllocSite, "client.dll", "B9 80 00 00 00 E8 ? ? ? ? 4C 8B F0 48 85 C0");
+		const auto uCtor = ResolveSignature(tCEconItemCtor, "client.dll", "48 89 5C 24 ? 57 48 83 EC 20 48 8D 05 ? ? ? ? 48 8B F9 48 89 01 48 83 C1 08 E8 ? ? ? ? 48 8B 5C 24 30 48 8D 05");
+		if (!uAllocSite || !uCtor)
+			return nullptr;
+
+		// Resolve relative CALL at uAllocSite + 5 (B9 80 00 00 00 E8 <rel32>)
+		const int32_t iRel = *reinterpret_cast<const int32_t*>(uAllocSite + 6);
+		const uintptr_t uAllocFn = uAllocSite + 10 + iRel;
+		void* pMem = reinterpret_cast<void*(__fastcall*)(size_t)>(uAllocFn)(0x80);
+		if (!pMem)
+			return nullptr;
+
+		return reinterpret_cast<void*(__fastcall*)(void*)>(uCtor)(pMem);
+	}
+
+	uint32_t FindFreeBackpackSlot(CGCClientSharedObjectTypeCache* pTypeCache)
+	{
+		std::vector<bool> used(1024, false);
+		if (pTypeCache)
+		{
+			const int nCount = pTypeCache->GetCacheCount();
+			const auto pBase = *reinterpret_cast<uintptr_t*>(uintptr_t(pTypeCache) + 8);
+			for (int i = 0; i < nCount && pBase; ++i)
+			{
+				const auto pObj = *reinterpret_cast<uintptr_t*>(pBase + 8 * uintptr_t(i));
+				if (!pObj)
+					continue;
+				const uint32_t slot = *reinterpret_cast<const uint32_t*>(pObj + 0x54) & 0xFFFFu;
+				if (slot > 0 && slot < used.size())
+					used[slot] = true;
+			}
+		}
+		for (uint32_t s = 1; s < used.size(); ++s)
+		{
+			if (!used[s])
+				return s;
+		}
+		return 1;
+	}
+
+	bool ParseRecordMeta(const LocalInventory::Item& item, int& iDefIndex, int& iQuality, int& iStyle)
+	{
+		iDefIndex = 0;
+		iQuality = 6; // Unique
+		iStyle = -1;
+
+		if (item.wearable)
+		{
+			auto parsed = Wearables::Parse(item.record);
+			if (parsed.empty())
+				return false;
+			const auto& [key, choice] = *parsed.begin();
+			iDefIndex = key.second;
+			iStyle = choice.style;
+			if (choice.effect > 0)
+				iQuality = 5; // Unusual
+			return iDefIndex > 0;
+		}
+
+		// Weapon record: defIndex:paintKit:wear:seed:effect:festive:tier:sheen:killstreaker
+		std::string_view sv = item.record;
+		auto nextInt = [&sv](int& out) -> bool
+		{
+			if (sv.empty())
+				return false;
+			const auto sep = sv.find(':');
+			const auto tok = sv.substr(0, sep);
+			sv.remove_prefix(sep == sv.npos ? sv.size() : sep + 1);
+			const auto res = std::from_chars(tok.data(), tok.data() + tok.size(), out);
+			return res.ec == std::errc{} && res.ptr == tok.data() + tok.size();
+		};
+		int paintKit = -1, wear = 0, seed = 0, effect = 0;
+		if (!nextInt(iDefIndex) || iDefIndex <= 0)
+			return false;
+		nextInt(paintKit);
+		nextInt(wear);
+		nextInt(seed);
+		nextInt(effect);
+		if (effect > 0)
+			iQuality = 5; // Unusual
+		else if (paintKit == SkinData::kAustralium)
+			iQuality = 11; // Strange (Australium)
+		else if (paintKit >= 0)
+			iQuality = 15; // Decorated
+		return true;
+	}
+}
+
+bool CSkinChanger::SpawnBackpackItem(const LocalInventory::Item& item)
+{
+	if (!I::TFGCClientSystem || !I::SteamUser)
+		return false;
+
+	auto* pSOCache = I::TFGCClientSystem->m_pSOCache();
+	if (!pSOCache)
+		return false;
+
+	auto* pTypeCache = pSOCache->FindTypeCache(1); // k_EEconTypeItem
+	auto* pInv = GetLocalPlayerInventory();
+	if (!pTypeCache || !pInv)
+		return false;
+
+	int iDefIndex = 0, iQuality = 6, iStyle = -1;
+	if (!ParseRecordMeta(item, iDefIndex, iQuality, iStyle))
+		return false;
+
+	for (const auto& existing : m_vBackpackItems)
+	{
+		if (existing.item.record == item.record && existing.item.wearable == item.wearable)
+			return true;
+	}
+
+	void* pEconItem = AllocAndConstructEconItem();
+	if (!pEconItem)
+		return false;
+
+	const CSteamID steamID = I::SteamUser->GetSteamID();
+	const uint64_t uItemID = kFakeItemBase + m_uNextFakeID++;
+	const uint32_t uSlot = FindFreeBackpackSlot(pTypeCache);
+
+	*reinterpret_cast<uint64_t*>(uintptr_t(pEconItem) + 0x48) = uItemID;
+	*reinterpret_cast<uint32_t*>(uintptr_t(pEconItem) + 0x50) = steamID.GetAccountID();
+	*reinterpret_cast<uint32_t*>(uintptr_t(pEconItem) + 0x54) = uSlot;
+	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x58) = uint16_t(iDefIndex);
+	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5A) = 100;
+	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5B) = uint8_t(iQuality);
+	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5C) = 0;
+	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5D) = 0;
+	*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5E) = uint8_t(iStyle >= 0 ? iStyle : 0);
+	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x60) = 0;
+	*reinterpret_cast<uint16_t*>(uintptr_t(pEconItem) + 0x62) = 0xFFFF;
+
+	U::Memory.CallVirtual<2, bool>(pTypeCache, pEconItem); // AddObject
+	U::Memory.CallVirtual<0, void>(pInv, &steamID, pEconItem, 1); // SOCreated
+
+	m_vBackpackItems.push_back({ uItemID, pEconItem, item, iDefIndex, iQuality, iStyle });
+	return true;
+}
+
+bool CSkinChanger::RemoveBackpackItem(uint64_t uItemID)
+{
+	auto it = std::find_if(m_vBackpackItems.begin(), m_vBackpackItems.end(),
+		[uItemID](const BackpackEntry_t& e) { return e.uItemID == uItemID; });
+	if (it == m_vBackpackItems.end())
+		return false;
+
+	if (I::TFGCClientSystem && I::SteamUser && it->pEconItem)
+	{
+		if (auto* pSOCache = I::TFGCClientSystem->m_pSOCache())
+		{
+			auto* pTypeCache = pSOCache->FindTypeCache(1);
+			auto* pInv = GetLocalPlayerInventory();
+			const CSteamID steamID = I::SteamUser->GetSteamID();
+			if (pInv)
+				U::Memory.CallVirtual<4, void>(pInv, &steamID, it->pEconItem, 1); // SODestroyed
+			if (pTypeCache)
+				U::Memory.CallVirtual<4, void>(pTypeCache, it->pEconItem); // RemoveObject
+		}
+	}
+
+	m_vBackpackItems.erase(it);
+	return true;
+}
+
+int CSkinChanger::SyncBackpackFromInventory()
+{
+	int spawned = 0;
+	for (const auto& item : LocalInventory::Read(Vars::Skins::LocalInventory.Value))
+	{
+		if (SpawnBackpackItem(item))
+			++spawned;
+	}
+	return spawned;
+}
+
+void CSkinChanger::ClearBackpackItems()
+{
+	while (!m_vBackpackItems.empty())
+		RemoveBackpackItem(m_vBackpackItems.back().uItemID);
+}
+
+bool CSkinChanger::HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot)
+{
+	if (uItemID < kFakeItemBase)
+		return false;
+
+	auto it = std::find_if(m_vBackpackItems.begin(), m_vBackpackItems.end(),
+		[uItemID](const BackpackEntry_t& e) { return e.uItemID == uItemID; });
+	if (it == m_vBackpackItems.end() || !it->pEconItem)
+		return false;
+
+	*reinterpret_cast<uint16_t*>(uintptr_t(it->pEconItem) + 0x60) = unClass;
+	*reinterpret_cast<uint16_t*>(uintptr_t(it->pEconItem) + 0x62) = unSlot;
+
+	if (pPlayerInventory && I::SteamUser)
+	{
+		const CSteamID steamID = I::SteamUser->GetSteamID();
+		U::Memory.CallVirtual<2, void>(pPlayerInventory, &steamID, it->pEconItem, 1); // SOUpdated
+	}
+
+	// Sync equipped look into SkinChanger vars so it applies in-game too.
+	auto& target = it->item.wearable ? Vars::Skins::WearableConfig : Vars::Skins::Config;
+	target.Map[DEFAULT_BIND] = target.Value = LocalInventory::Equip(target.Value, it->item);
+	return true;
+}

@@ -52,15 +52,23 @@ struct Player : CBaseEntity {
 } player;
 namespace EntityEnum { constexpr int LocalCosmetics=0; }
 namespace H {struct MockParticles {void DispatchEffect(std::string name,CEffectData data){assert(name=="ParticleEffectStop" && data.m_nEntIndex==10);++stopped;}} Particles; struct EntitiesMock {std::vector<CBaseEntity*> GetGroup(int){return {&a};} Player* GetLocal(){return &player;}} Entities;}
+struct CSteamID { uint32_t GetAccountID() const { return 12345; } };
+struct CGCClientSharedObjectTypeCache { int GetCacheCount() { return 0; } };
+struct CGCClientSharedObjectCache { CGCClientSharedObjectTypeCache* FindTypeCache(int) { return nullptr; } };
+struct CTFGCClientSystem { CGCClientSharedObjectCache* m_pSOCache() { return nullptr; } };
+struct ISteamUser { CSteamID GetSteamID() { return {}; } };
 namespace I {struct Engine {int GetLocalPlayer(){return 1;} bool IsPlayingDemo(){return false;} bool loading=false; bool IsInGame(){return true;}
- bool IsDrawingLoadingImage(){return loading;}} engine, *EngineClient=&engine;}
+ bool IsDrawingLoadingImage(){return loading;}} engine, *EngineClient=&engine;
+ CTFGCClientSystem* TFGCClientSystem = nullptr;
+ ISteamUser* SteamUser = nullptr;
+}
 constexpr int DEFAULT_BIND=-1;
 namespace Vars::Skins {
  template<class T> struct Var {T Value{}; std::unordered_map<int,T> Map{};};
  Var<bool> Enabled, WearablesEnabled, Festive;
  Var<int> StreakTier, Sheen{1}, Killstreaker{2002};
  Var<int> SelectedWeapon, PaintKit{-1}, Wear, Seed, WeaponEffect;
- Var<std::string> Config, WearableConfig;
+ Var<std::string> Config, WearableConfig, LocalInventory;
 }
 namespace SDK {struct Color {int r,g,b;}; void Output(const char*,const char*,Color){}}
 void* schema(){return &a;}
@@ -74,7 +82,9 @@ namespace U {
  return name=="m_AttributeList"?offsetof(CBaseEntity,list):offsetof(CBaseEntity,def);}} NetVars;
  struct Mem {uintptr_t FindSignature(const char*,const char*){
  uintptr_t calls[]={(uintptr_t)schema,(uintptr_t)definition,(uintptr_t)set};
- return calls[scans++];}} Memory;
+ return calls[scans++];}
+ template<int, typename R = void, typename... Args> R CallVirtual(void*, Args&&...) { if constexpr (!std::is_void_v<R>) return R{}; }
+ } Memory;
 }
 #include "SkinChanger.cpp"
 #include "LocalInventory.h"

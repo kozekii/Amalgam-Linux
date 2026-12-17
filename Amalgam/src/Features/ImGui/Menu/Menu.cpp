@@ -86,15 +86,16 @@ void CMenu::DrawMenu()
 				{ "AIMBOT", "GENERAL", "DRAW" },
 				{ "HVH" },
 				{ "VISUALS", "ESP", "MISC##", "MENU" },
+				{ "SKINS" },
 				{ "MISC" },
 				{ "LOGS", "PLAYERLIST", "SETTINGS##", "OUTPUT" },
 				{ "SETTINGS", "CONFIG", "BINDS", "MATERIALS", "MISC##" }
 			},
-			{ &iTab, &iAimbotTab, nullptr, &iVisualsTab, nullptr, &iLogsTab, &iSettingsTab },
+			{ &iTab, &iAimbotTab, nullptr, &iVisualsTab, nullptr, nullptr, &iLogsTab, &iSettingsTab },
 			{ flSize - H::Draw.Scale(16), H::Draw.Scale(36) },
 			{ H::Draw.Scale(8), H::Draw.Scale(8) + flOffset },
 			FTabsEnum::Vertical | FTabsEnum::HorizontalIcons | FTabsEnum::AlignLeft | FTabsEnum::BarLeft,
-			{ { ICON_MD_PERSON }, { ICON_MD_BOLT }, { ICON_MD_VISIBILITY }, { ICON_MD_ARTICLE }, { ICON_MD_IMPORT_CONTACTS }, { ICON_MD_SETTINGS } },
+			{ { ICON_MD_PERSON }, { ICON_MD_BOLT }, { ICON_MD_VISIBILITY }, { ICON_MD_PALETTE }, { ICON_MD_ARTICLE }, { ICON_MD_IMPORT_CONTACTS }, { ICON_MD_SETTINGS } },
 			{ H::Draw.Scale(10), 0 }, {},
 			{}, { H::Draw.Scale(22), 0 }
 		);
@@ -124,9 +125,10 @@ void CMenu::DrawMenu()
 				case 0: MenuAimbot(iAimbotTab); break;
 				case 1: MenuHVH(); break;
 				case 2: MenuVisuals(iVisualsTab); break;
-				case 3: MenuMisc(); break;
-				case 4: MenuLogs(iLogsTab); break;
-				case 5: MenuSettings(iSettingsTab); break;
+				case 3: MenuSkins(); break;
+				case 4: MenuMisc(); break;
+				case 5: MenuLogs(iLogsTab); break;
+				case 6: MenuSettings(iSettingsTab); break;
 				}
 			}
 			else
@@ -1213,207 +1215,6 @@ void CMenu::MenuVisuals(int iTab)
 					}
 					PopTransparent();
 				} EndSection();
-				auto saveLook = [](bool hat, const std::string& key, const char* name)
-				{
-					static std::string names[2];
-					static std::string feedback[2];
-					FInputText(hat ? "Hat nickname..." : "Weapon nickname...", names[hat], H::Draw.Scale(200), ImGuiInputTextFlags_None);
-					if (FButton(hat ? "Store hat" : "Store weapon"))
-					{
-						auto& store = Vars::Skins::LocalInventory;
-						const auto& config = hat ? Vars::Skins::WearableConfig.Value : Vars::Skins::Config.Value;
-						if (LocalInventory::Save(store.Value, hat, key, config, names[hat].empty() ? name : names[hat]))
-						{
-							store.Map[DEFAULT_BIND] = store.Value;
-							feedback[hat] = "Stored in local inventory";
-							names[hat].clear();
-						}
-						else
-							feedback[hat] = "Choose a new look or a shorter name";
-					}
-					if (!feedback[hat].empty())
-						FText(feedback[hat].c_str(), { 5, 5 });
-				};
-				if (Section("Skins"))
-				{
-					FToggle(Vars::Skins::Enabled, FToggleEnum::Left);
-
-					auto vWeapons = F::SkinChanger.GetHeldWeapons();
-					std::vector<const char*> vWeaponNames = { "None" };
-					std::vector<int> vWeaponValues = { 0 };
-					for (auto& tWeapon : vWeapons)
-					{
-						vWeaponNames.push_back(tWeapon.sName.c_str());
-						vWeaponValues.push_back(tWeapon.iDefIndex);
-					}
-					FDropdown(Vars::Skins::SelectedWeapon, vWeaponNames, vWeaponValues);
-
-					PushTransparent(!Vars::Skins::Enabled.Value || !Vars::Skins::SelectedWeapon.Value);
-					{
-						std::vector<const char*> vKitNames = { "None (refresh item to reset)" };
-						std::vector<int> vKitValues = { SkinData::kOriginal };
-						if (SkinData::AussieName(Vars::Skins::SelectedWeapon.Value))
-						{
-							vKitNames.push_back("Australium");
-							vKitValues.push_back(SkinData::kAustralium);
-						}
-						if (SkinData::Paintable(Vars::Skins::SelectedWeapon.Value))
-						{
-							for (auto& tKit : SkinData::kKits)
-							{
-								vKitNames.push_back(tKit.sName);
-								vKitValues.push_back(tKit.iId);
-							}
-						}
-						FDropdown(Vars::Skins::PaintKit, vKitNames, vKitValues);
-						if (Vars::Skins::PaintKit.Value >= 0)
-						{
-							FSlider(Vars::Skins::Wear);
-							FSlider(Vars::Skins::Seed);
-						}
-						std::vector<const char*> effects;
-						std::vector<int> effectIds;
-						for (const auto& effect : SkinData::kWeaponEffects)
-						{
-							effects.push_back(effect.sName);
-							effectIds.push_back(effect.iId);
-						}
-						FDropdown(Vars::Skins::WeaponEffect, effects, effectIds);
-						if (SkinData::Festivizable(Vars::Skins::SelectedWeapon.Value))
-							FToggle(Vars::Skins::Festive);
-						FDropdown(Vars::Skins::StreakTier, { "None", "Killstreak", "Specialized", "Professional" });
-						if (Vars::Skins::StreakTier.Value >= 2)
-							FDropdown(Vars::Skins::Sheen, { "Team Shine", "Deadly Daffodil", "Manndarin", "Mean Green", "Agonizing Emerald", "Villainous Violet", "Hot Rod" }, { 1, 2, 3, 4, 5, 6, 7 });
-						if (Vars::Skins::StreakTier.Value == 3)
-							FDropdown(Vars::Skins::Killstreaker, { "Fire Horns", "Cerebral Discharge", "Tornado", "Flames", "Singularity", "Incinerator", "Hypno-Beam" }, { 2002, 2003, 2004, 2005, 2006, 2007, 2008 });
-						const int weaponId = Vars::Skins::SelectedWeapon.Value;
-						if (const auto* info = SkinData::WeaponInfo(weaponId); weaponId > 0 && info)
-							saveLook(false, std::to_string(weaponId) + ":", info->name);
-					}
-					PopTransparent();
-				} EndSection();
-				if (Section("Hats and cosmetics"))
-				{
-					FToggle(Vars::Skins::WearablesEnabled);
-					auto& changer = F::SkinChanger;
-					static int classId = 0, itemId = 0;
-					static bool catalogue = false;
-					if (classId != changer.m_iWearableClass)
-					{
-						classId = changer.m_iWearableClass;
-						itemId = 0;
-					}
-					if (classId > 0 && classId <= 9)
-					{
-						static constexpr const char* classes[] = { "", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
-						FText(classes[classId], { 5, 5 });
-						FToggle("Include unequipped presets", &catalogue);
-						std::vector<const char*> names{ "None" };
-						std::vector<int> ids{ 0 };
-						for (auto& item : WearableData::kItems)
-						{
-							if (!(item.classes & (1 << classId)))
-								continue;
-							const auto& equipped = changer.m_vEquipped;
-							if (!catalogue && std::find(equipped.begin(), equipped.end(), item.id) == equipped.end())
-								continue;
-							names.push_back(item.name);
-							ids.push_back(item.id);
-						}
-						if (std::find(ids.begin(), ids.end(), itemId) == ids.end())
-							itemId = 0;
-						FDropdown("Cosmetic", &itemId, names, ids);
-						const Wearables::Key key{ classId, itemId };
-						if (const auto* item = Wearables::Find(key))
-						{
-							auto& config = Vars::Skins::WearableConfig;
-							auto presets = Wearables::Parse(config.Value);
-							auto choice = presets[key];
-							bool changed = false;
-							if (item->paintable)
-							{
-								names = { "Original" };
-								ids = { 0 };
-								for (auto& paint : WearableData::kPaints)
-								{
-									names.push_back(paint.name);
-									ids.push_back(paint.id);
-								}
-								changed |= FDropdown("Hat paint", &choice.paint, names, ids);
-							}
-							names = { "None" };
-							ids = { 0 };
-							for (auto& effect : WearableData::kEffects)
-							{
-								names.push_back(effect.name);
-								ids.push_back(effect.id);
-							}
-							changed |= FDropdown("Hat effect", &choice.effect, names, ids);
-							names = { "Original" };
-							ids = { -1 };
-							for (auto& style : WearableData::kStyles)
-							{
-								if (style.item != itemId)
-									continue;
-								names.push_back(style.name);
-								ids.push_back(style.id);
-							}
-							if (ids.size() > 1)
-								changed |= FDropdown("Hat style", &choice.style, names, ids);
-							if (changed)
-							{
-								if (Wearables::Valid(key, choice))
-									presets[key] = choice;
-								else
-									presets.erase(key);
-								config.Value = config.Map[DEFAULT_BIND] = Wearables::Serialize(presets);
-							}
-							saveLook(true, std::to_string(classId) + ":" + std::to_string(itemId) + ":", item->name);
-							FText("Equip to apply. Re-equip to reset.", { 5, 5 });
-						}
-					}
-					else if (Vars::Skins::WearablesEnabled.Value)
-						FText("Spawn to edit class cosmetics.", { 5, 5 });
-				} EndSection();
-				if (Section("Local inventory"))
-				{
-					auto& store = Vars::Skins::LocalInventory;
-					static int selected = -1;
-					static std::string previous;
-					static std::vector<LocalInventory::Item> items;
-					if (previous != store.Value)
-					{
-						previous = store.Value;
-						items = LocalInventory::Read(previous);
-						selected = -1;
-					}
-					std::vector<std::string> labels;
-					for (const auto& item : items)
-						labels.push_back(std::to_string(labels.size()+1) + ". " + (item.wearable ? "Hat: " : "Weapon: ") + item.label);
-					std::vector<const char*> entries;
-					for (const auto& label : labels)
-						entries.push_back(label.c_str());
-					if (entries.empty())
-						FText("Save a look from the editors above.", { 5, 5 });
-					else
-						FDropdown("Saved items", &selected, entries);
-					if (selected >= 0 && selected < int(items.size()))
-					{
-						const auto& item = items[selected];
-						if (FButton("Equip look", FButtonEnum::Left))
-						{
-							auto& target = item.wearable ? Vars::Skins::WearableConfig : Vars::Skins::Config;
-							target.Map[DEFAULT_BIND] = target.Value = LocalInventory::Equip(target.Value, item);
-						}
-						if (FButton("Forget look", FButtonEnum::Right | FButtonEnum::SameLine))
-						{
-							items.erase(items.begin() + selected);
-							store.Map[DEFAULT_BIND] = store.Value = LocalInventory::Serialize(items);
-							selected = -1;
-						}
-					}
-					FText("Local presets only. Requires matching equipment.", { 5, 5 });
-				} EndSection();
 				if (Section("World"))
 				{
 					FDropdown(Vars::Visuals::World::Modulations);
@@ -1510,6 +1311,252 @@ void CMenu::MenuVisuals(int iTab)
 		}
 		break;
 	}
+	}
+}
+
+void CMenu::MenuSkins(int iTab)
+{
+	using namespace ImGui;
+
+	auto saveLook = [](bool hat, const std::string& key, const char* name)
+	{
+		static std::string names[2];
+		static std::string feedback[2];
+		FInputText(hat ? "Hat nickname..." : "Weapon nickname...", names[hat], H::Draw.Scale(200), ImGuiInputTextFlags_None);
+		if (FButton(hat ? "Store hat" : "Store weapon"))
+		{
+			auto& store = Vars::Skins::LocalInventory;
+			const auto& config = hat ? Vars::Skins::WearableConfig.Value : Vars::Skins::Config.Value;
+			if (LocalInventory::Save(store.Value, hat, key, config, names[hat].empty() ? name : names[hat]))
+			{
+				store.Map[DEFAULT_BIND] = store.Value;
+				auto items = LocalInventory::Read(store.Value);
+				if (!items.empty())
+					F::SkinChanger.SpawnBackpackItem(items.back());
+				feedback[hat] = "Stored & added to TF2 backpack";
+				names[hat].clear();
+			}
+			else
+				feedback[hat] = "Choose a new look or a shorter name";
+		}
+		if (!feedback[hat].empty())
+			FText(feedback[hat].c_str(), { 5, 5 });
+	};
+
+	if (BeginTable("SkinsTable", 2))
+	{
+		/* Column 1 */
+		TableNextColumn();
+		{
+			if (Section("Weapon skins"))
+			{
+				FToggle(Vars::Skins::Enabled, FToggleEnum::Left);
+
+				auto vWeapons = F::SkinChanger.GetHeldWeapons();
+				std::vector<const char*> vWeaponNames = { "None" };
+				std::vector<int> vWeaponValues = { 0 };
+				for (auto& tWeapon : vWeapons)
+				{
+					vWeaponNames.push_back(tWeapon.sName.c_str());
+					vWeaponValues.push_back(tWeapon.iDefIndex);
+				}
+				FDropdown(Vars::Skins::SelectedWeapon, vWeaponNames, vWeaponValues);
+
+				PushTransparent(!Vars::Skins::Enabled.Value || !Vars::Skins::SelectedWeapon.Value);
+				{
+					std::vector<const char*> vKitNames = { "None (refresh item to reset)" };
+					std::vector<int> vKitValues = { SkinData::kOriginal };
+					if (SkinData::AussieName(Vars::Skins::SelectedWeapon.Value))
+					{
+						vKitNames.push_back("Australium");
+						vKitValues.push_back(SkinData::kAustralium);
+					}
+					if (SkinData::Paintable(Vars::Skins::SelectedWeapon.Value))
+					{
+						for (auto& tKit : SkinData::kKits)
+						{
+							vKitNames.push_back(tKit.sName);
+							vKitValues.push_back(tKit.iId);
+						}
+					}
+					FDropdown(Vars::Skins::PaintKit, vKitNames, vKitValues);
+					if (Vars::Skins::PaintKit.Value >= 0)
+					{
+						FSlider(Vars::Skins::Wear);
+						FSlider(Vars::Skins::Seed);
+					}
+					std::vector<const char*> effects;
+					std::vector<int> effectIds;
+					for (const auto& effect : SkinData::kWeaponEffects)
+					{
+						effects.push_back(effect.sName);
+						effectIds.push_back(effect.iId);
+					}
+					FDropdown(Vars::Skins::WeaponEffect, effects, effectIds);
+					if (SkinData::Festivizable(Vars::Skins::SelectedWeapon.Value))
+						FToggle(Vars::Skins::Festive);
+					FDropdown(Vars::Skins::StreakTier, { "None", "Killstreak", "Specialized", "Professional" });
+					if (Vars::Skins::StreakTier.Value >= 2)
+						FDropdown(Vars::Skins::Sheen, { "Team Shine", "Deadly Daffodil", "Manndarin", "Mean Green", "Agonizing Emerald", "Villainous Violet", "Hot Rod" }, { 1, 2, 3, 4, 5, 6, 7 });
+					if (Vars::Skins::StreakTier.Value == 3)
+						FDropdown(Vars::Skins::Killstreaker, { "Fire Horns", "Cerebral Discharge", "Tornado", "Flames", "Singularity", "Incinerator", "Hypno-Beam" }, { 2002, 2003, 2004, 2005, 2006, 2007, 2008 });
+					const int weaponId = Vars::Skins::SelectedWeapon.Value;
+					if (const auto* info = SkinData::WeaponInfo(weaponId); weaponId > 0 && info)
+						saveLook(false, std::to_string(weaponId) + ":", info->name);
+				}
+				PopTransparent();
+			} EndSection();
+			if (Section("Hats and cosmetics"))
+			{
+				FToggle(Vars::Skins::WearablesEnabled);
+				auto& changer = F::SkinChanger;
+				static int classId = 0, itemId = 0;
+				static bool catalogue = false;
+				if (classId != changer.m_iWearableClass)
+				{
+					classId = changer.m_iWearableClass;
+					itemId = 0;
+				}
+				if (classId > 0 && classId <= 9)
+				{
+					static constexpr const char* classes[] = { "", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
+					FText(classes[classId], { 5, 5 });
+					FToggle("Include unequipped presets", &catalogue);
+					std::vector<const char*> names{ "None" };
+					std::vector<int> ids{ 0 };
+					for (auto& item : WearableData::kItems)
+					{
+						if (!(item.classes & (1 << classId)))
+							continue;
+						const auto& equipped = changer.m_vEquipped;
+						if (!catalogue && std::find(equipped.begin(), equipped.end(), item.id) == equipped.end())
+							continue;
+						names.push_back(item.name);
+						ids.push_back(item.id);
+					}
+					if (std::find(ids.begin(), ids.end(), itemId) == ids.end())
+						itemId = 0;
+					FDropdown("Cosmetic", &itemId, names, ids);
+					const Wearables::Key key{ classId, itemId };
+					if (const auto* item = Wearables::Find(key))
+					{
+						auto& config = Vars::Skins::WearableConfig;
+						auto presets = Wearables::Parse(config.Value);
+						auto choice = presets[key];
+						bool changed = false;
+						if (item->paintable)
+						{
+							names = { "Original" };
+							ids = { 0 };
+							for (auto& paint : WearableData::kPaints)
+							{
+								names.push_back(paint.name);
+								ids.push_back(paint.id);
+							}
+							changed |= FDropdown("Hat paint", &choice.paint, names, ids);
+						}
+						names = { "None" };
+						ids = { 0 };
+						for (auto& effect : WearableData::kEffects)
+						{
+							names.push_back(effect.name);
+							ids.push_back(effect.id);
+						}
+						changed |= FDropdown("Hat effect", &choice.effect, names, ids);
+						names = { "Original" };
+						ids = { -1 };
+						for (auto& style : WearableData::kStyles)
+						{
+							if (style.item != itemId)
+								continue;
+							names.push_back(style.name);
+							ids.push_back(style.id);
+						}
+						if (ids.size() > 1)
+							changed |= FDropdown("Hat style", &choice.style, names, ids);
+						if (changed)
+						{
+							if (Wearables::Valid(key, choice))
+								presets[key] = choice;
+							else
+								presets.erase(key);
+							config.Value = config.Map[DEFAULT_BIND] = Wearables::Serialize(presets);
+						}
+						saveLook(true, std::to_string(classId) + ":" + std::to_string(itemId) + ":", item->name);
+						FText("Equip to apply. Re-equip to reset.", { 5, 5 });
+					}
+				}
+				else if (Vars::Skins::WearablesEnabled.Value)
+					FText("Spawn to edit class cosmetics.", { 5, 5 });
+			} EndSection();
+		}
+
+		/* Column 2 */
+		TableNextColumn();
+		{
+			if (Section("TF2 Backpack & Local Inventory"))
+			{
+				auto& store = Vars::Skins::LocalInventory;
+				static int selected = -1;
+				static std::string previous;
+				static std::vector<LocalInventory::Item> items;
+				static std::string backpackFeedback;
+				if (previous != store.Value)
+				{
+					previous = store.Value;
+					items = LocalInventory::Read(previous);
+					selected = -1;
+				}
+				std::vector<std::string> labels;
+				for (const auto& item : items)
+					labels.push_back(std::to_string(labels.size() + 1) + ". " + (item.wearable ? "Hat: " : "Weapon: ") + item.label);
+				std::vector<const char*> entries;
+				for (const auto& label : labels)
+					entries.push_back(label.c_str());
+				if (entries.empty())
+					FText("Save a look from the editors on the left.", { 5, 5 });
+				else
+					FDropdown("Saved items", &selected, entries);
+				if (selected >= 0 && selected < int(items.size()))
+				{
+					const auto& item = items[selected];
+					if (FButton("Add to TF2 Backpack"))
+					{
+						backpackFeedback = F::SkinChanger.SpawnBackpackItem(item)
+							? "Added to your TF2 backpack!"
+							: "Could not access TF2 backpack cache.";
+					}
+					if (FButton("Equip look", FButtonEnum::Left))
+					{
+						auto& target = item.wearable ? Vars::Skins::WearableConfig : Vars::Skins::Config;
+						target.Map[DEFAULT_BIND] = target.Value = LocalInventory::Equip(target.Value, item);
+					}
+					if (FButton("Forget look", FButtonEnum::Right | FButtonEnum::SameLine))
+					{
+						items.erase(items.begin() + selected);
+						store.Map[DEFAULT_BIND] = store.Value = LocalInventory::Serialize(items);
+						selected = -1;
+					}
+				}
+				if (FButton("Sync all to TF2 Backpack", FButtonEnum::Left))
+				{
+					const int n = F::SkinChanger.SyncBackpackFromInventory();
+					backpackFeedback = "Synced " + std::to_string(n) + " item(s) into TF2 backpack.";
+				}
+				if (FButton("Clear backpack items", FButtonEnum::Right | FButtonEnum::SameLine))
+				{
+					F::SkinChanger.ClearBackpackItems();
+					backpackFeedback = "Cleared injected backpack items.";
+				}
+				const std::string status = "Injected in TF2 backpack: " + std::to_string(F::SkinChanger.GetBackpackItems().size());
+				FText(status.c_str(), { 5, 5 });
+				if (!backpackFeedback.empty())
+					FText(backpackFeedback.c_str(), { 5, 5 });
+				FText("Injected items appear in your TF2 Backpack & Loadout UI and can be equipped locally.", { 5, 5 });
+			} EndSection();
+		}
+
+		EndTable();
 	}
 }
 
