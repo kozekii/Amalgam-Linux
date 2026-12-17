@@ -599,6 +599,15 @@ NAMESPACE_BEGIN(Vars)
 			CVar(SwayInterp, VA_LIST("Sway interp", "Viewmodel sway interp"), 0.f, VISUAL | SLIDER_MIN | SLIDER_PRECISION, 0.f, 1.f, 0.1f);
 		NAMESPACE_END(Viewmodel)
 
+		NAMESPACE_BEGIN(Skins)
+			CVar(Enabled, "Skins", false, VISUAL);
+			CVar(SelectedWeapon, "Weapon", 0, VISUAL | NOSAVE);
+			CVar(PaintKit, "Paint kit", -1, VISUAL);
+			CVar(Wear, "Wear", 0, VISUAL | SLIDER_MIN, 0, 4);
+			CVar(Seed, "Seed", 0, VISUAL | SLIDER_MIN, 0, 1000);
+			CVar(Config, "Skins config", std::string(), NOBIND);
+		NAMESPACE_END(Skins)
+
 		NAMESPACE_BEGIN(World)
 			CVarEnum(Modulations, "Modulations", 0b00000, VISUAL | DROPDOWN_MULTI, nullptr,
 				VA_LIST("World", "Sky", "Prop", "Particle", "Fog"),

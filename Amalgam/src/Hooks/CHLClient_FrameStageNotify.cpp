@@ -14,6 +14,7 @@
 #include "../Features/Visuals/Glow/Glow.h"
 #include "../Features/Visuals/Groups/Groups.h"
 #include "../Features/Visuals/OffscreenArrows/OffscreenArrows.h"
+#include "../Features/Visuals/SkinChanger/SkinChanger.h"
 
 MAKE_HOOK(CHLClient_FrameStageNotify, U::Memory.GetVirtual(I::Client, 35), void,
 	void* rcx, ClientFrameStage_t curStage)
@@ -58,6 +59,8 @@ MAKE_HOOK(CHLClient_FrameStageNotify, U::Memory.GetVirtual(I::Client, 35), void,
 
 		F::Visuals.Modulate();
 		F::Visuals.DrawHitboxes(1);
+
+		F::SkinChanger.Run();
 		break;
 	}
 	case FRAME_RENDER_START:

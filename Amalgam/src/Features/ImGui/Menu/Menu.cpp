@@ -9,6 +9,8 @@
 #include "../../Spectate/Spectate.h"
 #include "../../Resolver/Resolver.h"
 #include "../../Visuals/Visuals.h"
+#include "../../Visuals/SkinChanger/SkinChanger.h"
+#include "../../Visuals/SkinChanger/SkinData.h"
 #include "../../Misc/Misc.h"
 #include "../../Output/Output.h"
 #include "../../World/World.h"
@@ -1207,6 +1209,35 @@ void CMenu::MenuVisuals(int iTab)
 					{
 						FSlider(Vars::Visuals::Viewmodel::SwayScale, FSliderEnum::Left);
 						FSlider(Vars::Visuals::Viewmodel::SwayInterp, FSliderEnum::Right);
+					}
+					PopTransparent();
+				} EndSection();
+				if (Section("Skins"))
+				{
+					FToggle(Vars::Skins::Enabled, FToggleEnum::Left);
+
+					auto vWeapons = F::SkinChanger.GetHeldWeapons();
+					std::vector<const char*> vWeaponNames = { "None" };
+					std::vector<int> vWeaponValues = { 0 };
+					for (auto& tWeapon : vWeapons)
+					{
+						vWeaponNames.push_back(tWeapon.sName.c_str());
+						vWeaponValues.push_back(tWeapon.iDefIndex);
+					}
+					FDropdown(Vars::Skins::SelectedWeapon, vWeaponNames, vWeaponValues);
+
+					PushTransparent(!Vars::Skins::Enabled.Value || !Vars::Skins::SelectedWeapon.Value);
+					{
+						std::vector<const char*> vKitNames = {};
+						std::vector<int> vKitValues = {};
+						for (auto& tKit : SkinData::kKits)
+						{
+							vKitNames.push_back(tKit.sName);
+							vKitValues.push_back(tKit.iId);
+						}
+						FDropdown(Vars::Skins::PaintKit, vKitNames, vKitValues);
+						FSlider(Vars::Skins::Wear);
+						FSlider(Vars::Skins::Seed);
 					}
 					PopTransparent();
 				} EndSection();
