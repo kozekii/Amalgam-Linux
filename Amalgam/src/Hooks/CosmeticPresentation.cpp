@@ -1,4 +1,5 @@
 #include <cstring>
+#include <vector>
 #include "../SDK/SDK.h"
 #include "../Features/Visuals/SkinChanger/SkinChanger.h"
 
@@ -101,8 +102,12 @@ MAKE_HOOK(CInventoryManager_EquipItemInLoadoutHelper, S::CInventoryManager_Equip
 MAKE_HOOK(CTFPlayerInventory_SOUpdated, S::CTFPlayerInventory_SOUpdated(), void,
 	void* rcx, const void* pSteamID, void* pObject, int eEvent)
 {
+	std::vector<uint32_t> vStrippedSlots;
 	if (!G::Unload && pObject && eEvent == 4)
-		F::SkinChanger.OnSOUpdated(pObject);
+		F::SkinChanger.OnSOUpdated(pObject, vStrippedSlots);
 
 	CALL_ORIGINAL(rcx, pSteamID, pObject, eEvent);
+
+	if (!G::Unload && !vStrippedSlots.empty())
+		F::SkinChanger.ReassertFakeSlots(rcx, vStrippedSlots);
 }

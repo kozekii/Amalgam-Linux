@@ -112,7 +112,8 @@ public:
 	void RestoreOwnedItemQualities();
 	bool HandleEquipBackpackItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot, bool& bForwardToGC, uint64_t& uForwardItemID);
 	void HandleEquipRealItem(void* pPlayerInventory, uint64_t uItemID, uint16_t unClass, uint16_t unSlot);
-	void OnSOUpdated(void* pEconItem);
+	void OnSOUpdated(void* pEconItem, std::vector<uint32_t>& vStrippedSlots);
+	void ReassertFakeSlots(void* pPlayerInventory, const std::vector<uint32_t>& vSlots);
 	void InvalidateApplied();
 	void UnequipFakeItemsInSlot(void* pPlayerInventory, uint16_t unClass, uint16_t unSlot);
 	const std::vector<BackpackEntry_t>& GetBackpackItems() const { return m_vBackpackItems; }
@@ -137,6 +138,7 @@ private:
 	std::vector<BackpackEntry_t> m_vBackpackItems;
 	std::vector<SpawnedWearable_t> m_vSpawnedWearables;
 	std::unordered_map<uint64_t, uint8_t> m_mOriginalQualities;
+	std::unordered_map<uint64_t, uint8_t> m_mQualityOverrides;
 	std::unordered_map<uint32_t, uint64_t> m_mActiveFakeSlot;
 	int m_iLastWeaponTeam = 0;
 	int m_iLastWeaponClass = 0;

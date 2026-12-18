@@ -1220,6 +1220,7 @@ bool CSkinChanger::SetOwnedItemQuality(uint64_t uItemID, int iQuality)
 		auto* pQual = reinterpret_cast<uint8_t*>(pObj + 0x5B);
 		if (m_mOriginalQualities.find(uItemID) == m_mOriginalQualities.end())
 			m_mOriginalQualities[uItemID] = *pQual;
+		m_mQualityOverrides[uItemID] = uint8_t(iQuality);
 		*pQual = uint8_t(iQuality);
 		const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pInv) + 0x8);
 		U::Memory.CallVirtual<2, void>(pInv, &ownerSteamID, reinterpret_cast<void*>(pObj), 4); // SOUpdated
@@ -1230,6 +1231,7 @@ bool CSkinChanger::SetOwnedItemQuality(uint64_t uItemID, int iQuality)
 
 void CSkinChanger::RestoreOwnedItemQualities()
 {
+	m_mQualityOverrides.clear();
 	if (m_mOriginalQualities.empty())
 		return;
 	if (I::TFGCClientSystem)
@@ -1475,9 +1477,9 @@ void CSkinChanger::InvalidateApplied()
 	m_bReapplyWearables = true;
 }
 
-void CSkinChanger::OnSOUpdated(void* pEconItem)
+void CSkinChanger::OnSOUpdated(void* pEconItem, std::vector<uint32_t>& vStrippedSlots)
 {
-	if (!pEconItem || m_mActiveFakeSlot.empty())
+	if (!pEconItem || (m_mActiveFakeSlot.empty() && m_mQualityOverrides.empty()))
 		return;
 	// CSharedObject::GetTypeID() is vtable[1]; k_EEconTypeItem == 1.
 	if (U::Memory.CallVirtual<1, int>(pEconItem) != 1)
@@ -1485,12 +1487,38 @@ void CSkinChanger::OnSOUpdated(void* pEconItem)
 	const uint64_t uID = *reinterpret_cast<const uint64_t*>(uintptr_t(pEconItem) + 0x48);
 	if (uID >= kFakeItemBase)
 		return;
+
+	// Re-apply local quality override (e.g. Collector's Gunboats) before TF2 caches the GC update.
+	if (auto qit = m_mQualityOverrides.find(uID); qit != m_mQualityOverrides.end())
+		*reinterpret_cast<uint8_t*>(uintptr_t(pEconItem) + 0x5B) = qit->second;
+
 	for (const auto& [slotKey, fakeID] : m_mActiveFakeSlot)
 	{
 		const uint16_t unClass = uint16_t(slotKey >> 16);
 		const uint16_t unSlot = uint16_t(slotKey & 0xFFFFu);
 		if (IsEconItemEquippedInSlot(pEconItem, unClass, unSlot))
-			UnequipEconItemFromClass(pEconItem, unClass);
+		{
+			if (UnequipEconItemFromClass(pEconItem, unClass))
+				vStrippedSlots.push_back(slotKey);
+		}
+	}
+}
+
+void CSkinChanger::ReassertFakeSlots(void* pPlayerInventory, const std::vector<uint32_t>& vSlots)
+{
+	if (!pPlayerInventory || vSlots.empty())
+		return;
+	const uint64_t ownerSteamID = *reinterpret_cast<const uint64_t*>(uintptr_t(pPlayerInventory) + 0x8);
+	for (uint32_t slotKey : vSlots)
+	{
+		auto sit = m_mActiveFakeSlot.find(slotKey);
+		if (sit == m_mActiveFakeSlot.end())
+			continue;
+		const uint64_t fakeID = sit->second;
+		auto it = std::find_if(m_vBackpackItems.begin(), m_vBackpackItems.end(),
+			[fakeID](const BackpackEntry_t& e) { return e.uItemID == fakeID; });
+		if (it != m_vBackpackItems.end() && it->pEconItem)
+			U::Memory.CallVirtual<2, void>(pPlayerInventory, &ownerSteamID, it->pEconItem, 4);
 	}
 }
 
